@@ -80,7 +80,10 @@ ooo_rpms=$(find "$ooo_tmp" -maxdepth 2 -type d -name RPMS | head -n1)
 [ -n "$ooo_rpms" ] || { echo "OpenOffice-Archiv hat unerwarteten Aufbau" >&2; exit 1; }
 # /opt ist auf atomaren Systemen ein Link nach /var/opt – beim Bau echtes Verzeichnis nutzen
 mkdir -p /var/opt
-dnf5 install -y "$ooo_rpms"/*.rpm "$ooo_rpms"/desktop-integration/*redhat-menus*.rpm
+dnf5 install -y "$ooo_rpms"/*.rpm
+# Startmenü-Einträge: Das Paket verlangt „redhat-release“, das es unter Fedora nicht gibt
+# (Fedora heißt „fedora-release“). Inhalt ist nur Menü/Symbole/Dateitypen – daher ohne Abhängigkeitsprüfung.
+rpm -i --nodeps "$ooo_rpms"/desktop-integration/*redhat-menus*.rpm
 ooo_dir=$(find /var/opt /opt -maxdepth 1 -type d -name 'openoffice4*' 2>/dev/null | head -n1)
 [ -n "$ooo_dir" ] || { echo "OpenOffice-Installationsverzeichnis nicht gefunden" >&2; exit 1; }
 mv "$ooo_dir" /usr/lib/openoffice4   # dauerhaft im Systemteil; Link per tmpfiles.d
