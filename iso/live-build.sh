@@ -14,6 +14,8 @@ dnf5 install -y dracut-live livesys-scripts anaconda-live \
     libblockdev-btrfs libblockdev-lvm libblockdev-dm \
     grub2-efi-x64-cdboot xorriso isomd5sum
 dnf5 install -y --skip-unavailable mokutil
+# Start auch im alten BIOS-Modus (ältere PCs, VirtualBox ohne EFI): GRUB-Module unter /usr/lib/grub/i386-pc
+dnf5 install -y grub2-pc-modules
 # Spart Platz auf dem Stick (im installierten Fenstra bleiben sie natürlich)
 dnf5 remove -y steam lutris >/dev/null 2>&1 || true
 
