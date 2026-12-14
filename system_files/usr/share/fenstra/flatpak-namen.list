@@ -7,3 +7,4 @@ org.kde.okular.desktop=PDF-Anzeige|PDF;Adobe;Reader;Acrobat;Okular;
 org.kde.gwenview.desktop=Fotoanzeige|Bilder;Fotos;Foto;Gwenview;
 org.kde.ark.desktop=ZIP-Archive|ZIP;RAR;7z;Entpacken;Packen;Ark;
 org.videolan.VLC.desktop=VLC Media Player|Video;Musik;Media Player;
+io.github.kolunmi.Bazaar.desktop=Programme installieren und entfernen|Software;Store;Deinstallieren;App Store;Bazaar;

@@ -62,7 +62,7 @@ KATEGORIEN = [
         ("Smartphone-Link", cmd("kdeconnect-app"), "handy telefon android iphone kde connect"),
     ]),
     ("Programme", "system-software-install", [
-        ("Programme installieren und entfernen", cmd("plasma-discover"), "software deinstallieren"),
+        ("Programme installieren und entfernen", cmd("fenstra-software"), "software deinstallieren"),
         ("Windows-Programme verwalten", cmd("fenstra-programme"), "wine exe"),
         ("Zusatzpakete hinzufügen oder entfernen", cmd("fenstra-zusatzpakete"), "windows-features gaming engineering entwickler"),
         ("Standardprogramme", kcm("kcm_componentchooser"), "browser e-mail standard"),

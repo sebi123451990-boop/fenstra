@@ -1,0 +1,15 @@
+#!/usr/bin/bash
+# shellcheck disable=SC1111  # deutsche Anführungszeichen sind gewollt
+# „Programme installieren und entfernen“ – öffnet den App-Store des Systems.
+# Bazzite nutzt Bazaar (Flatpak-Store) statt Discover; beides wird unterstützt.
+set -uo pipefail
+if command -v bazaar >/dev/null; then
+    exec bazaar "$@"
+elif flatpak info io.github.kolunmi.Bazaar >/dev/null 2>&1; then
+    exec flatpak run io.github.kolunmi.Bazaar "$@"
+elif command -v plasma-discover >/dev/null; then
+    exec plasma-discover "$@"
+fi
+kdialog --title "Programme installieren" --error \
+    "Es wurde kein App-Store gefunden. Bitte über „Updates“ das System aktualisieren." 2>/dev/null
+exit 1

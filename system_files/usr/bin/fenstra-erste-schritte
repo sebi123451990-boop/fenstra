@@ -34,7 +34,7 @@ SEITEN = [
      "Über <b>Programme installieren und entfernen</b> finden Sie tausende kostenlose Programme – "
      "ein Klick genügt. Gaming-, Engineering- und Entwickler-Programme schalten Sie unter "
      "<b>Zusatzpakete</b> dazu.",
-     [("Programme installieren", ["plasma-discover"]), ("Zusatzpakete", ["fenstra-zusatzpakete"])]),
+     [("Programme installieren", ["fenstra-software"]), ("Zusatzpakete", ["fenstra-zusatzpakete"])]),
     ("Windows-Programme", "wine",
      "Viele Windows-Programme laufen direkt: einfach die Setup-Datei (.exe) doppelklicken. "
      "Jedes Programm bekommt seinen eigenen, sicheren Bereich. Programme, die nur unter "

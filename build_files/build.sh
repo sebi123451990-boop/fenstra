@@ -151,8 +151,14 @@ if command -v plymouth-set-default-theme >/dev/null; then
     KVER=$(find /usr/lib/modules -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V | tail -n1)
     if [ -n "$KVER" ] && command -v dracut >/dev/null; then
         export DRACUT_NO_XATTR=1
+        # /root ist ein Verweis nach /var/roothome, das im Bau-Container fehlt – sonst bricht dracut ab
+        roothome_neu=""
+        if [ -L /root ] && [ ! -e /root ]; then
+            roothome_neu=$(readlink -f /root); mkdir -p "$roothome_neu"
+        fi
         dracut --no-hostonly --kver "$KVER" --reproducible --add ostree -f "/usr/lib/modules/$KVER/initramfs.img" \
             || echo "Warnung: Initramfs konnte nicht neu erzeugt werden – Startbildschirm bleibt beim Standard" >&2
+        if [ -n "$roothome_neu" ]; then rm -rf "$roothome_neu"; fi
     fi
 fi
 

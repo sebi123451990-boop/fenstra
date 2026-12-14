@@ -78,9 +78,11 @@ python3 /usr/libexec/fenstra/rename_apps.py /usr/share/applications \
     "org.kde.kwrite.desktop=Editor|Notepad;Text;Notizen;" \
     "org.kde.spectacle.desktop=Bildschirmfoto|Screenshot;Ausschneiden;Snipping;" \
     "org.kde.discover.desktop=Programme installieren und entfernen|Software;Store;Deinstallieren;Updates;" \
+    "io.github.kolunmi.Bazaar.desktop=Programme installieren und entfernen|Software;Store;Deinstallieren;App Store;Bazaar;" \
     "org.kde.konsole.desktop=Eingabeaufforderung|cmd;Terminal;PowerShell;Konsole;" \
     "org.kde.partitionmanager.desktop=Datenträgerverwaltung|Festplatte;Partition;" \
     "org.kde.kwalletmanager5.desktop=Anmeldeinformationsverwaltung|Passwörter;Kennwörter;" \
+    "org.kde.kwalletmanager.desktop=Anmeldeinformationsverwaltung|Passwörter;Kennwörter;" \
     "org.freedesktop.MalcontentControl.desktop=Jugendschutz|Kindersicherung;Eltern;Kinder;Family;" \
     "org.kde.skanpage.desktop=Scannen|Scanner;Einscannen;Dokument;" \
     "org.kde.kdeconnect.app.desktop=Smartphone-Link|Handy;Smartphone;Android;iPhone;Phone Link;KDE Connect;"
