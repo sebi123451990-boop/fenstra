@@ -4,6 +4,7 @@
 # Vorbild: titanoboa/examples/bazzite (ublue-os). Läuft nur im Live-Layer, nie im installierten System.
 set -euo pipefail
 : "${IMAGE_REF:?IMAGE_REF fehlt (Adresse des zu installierenden Images)}"
+: "${IMAGE_REF_NVIDIA:?IMAGE_REF_NVIDIA fehlt (Image mit NVIDIA-Treiber)}"
 
 mkdir -p "$(realpath /root)"          # /root zeigt auf /var/roothome, das im Container fehlt
 dnf5 versionlock clear >/dev/null 2>&1 || true
@@ -56,8 +57,18 @@ mkdir -p /etc/anaconda/conf.d
 printf '[Payload]\nflatpak_remote = flathub https://dl.flathub.org/repo/\n' > /etc/anaconda/conf.d/fenstra.conf
 cat >> /usr/share/anaconda/interactive-defaults.ks <<KS
 
-# --- Fenstra: das System wird während der Installation aus dem Internet geladen ---
-ostreecontainer --url=${IMAGE_REF} --transport=registry --no-signature-verification
+# --- Fenstra: ein ISO für alle Rechner. Die passende Variante wird beim Installieren
+# --- erkannt (NVIDIA-Grafik → Image mit NVIDIA-Treiber) und aus dem Internet geladen.
+%pre --log=/tmp/fenstra-grafik.log
+if [ "\$(/usr/libexec/fenstra/grafik-erkennen)" = nvidia ]; then
+    bild=${IMAGE_REF_NVIDIA}
+else
+    bild=${IMAGE_REF}
+fi
+echo "Fenstra-Variante: \$bild"
+echo "ostreecontainer --url=\$bild --transport=registry --no-signature-verification" > /tmp/fenstra-image.ks
+%end
+%include /tmp/fenstra-image.ks
 
 %post --nochroot --log=/tmp/fenstra-secureboot.log
 # Secure Boot: Schlüssel des Fenstra/Bazzite-Kernels zur Aufnahme vormerken (Bestätigung beim nächsten Start)
@@ -114,11 +125,10 @@ done
 mkdir -p /etc/skel/.config
 printf '[Wallet]\nEnabled=false\n' > /etc/skel/.config/kwalletrc
 
-# NVIDIA: Installationsprogramm (GTK) mit OpenGL zeichnen lassen, sonst teils schwarzes Fenster
-if rpm -qa | grep -qE '^(kmod-nvidia|nvidia-driver)'; then
-    mkdir -p /etc/environment.d
-    echo 'GSK_RENDERER=gl' > /etc/environment.d/90-fenstra-live-nvidia.conf
-fi
+# Installationsprogramm (GTK) mit OpenGL zeichnen lassen – vermeidet schwarze Fenster
+# mit dem einfachen NVIDIA-Treiber (Nouveau) der Live-Sitzung, schadet anderen Karten nicht
+mkdir -p /etc/environment.d
+echo 'GSK_RENDERER=gl' > /etc/environment.d/90-fenstra-live-grafik.conf
 
 echo "==> Deutsch als Sprache und Tastatur der Live-Sitzung"
 echo 'LANG=de_DE.UTF-8' > /etc/locale.conf

@@ -197,6 +197,7 @@ Jeweils in 1920×1080, 2560×1440 und 3840×2160. Alle werden mit
 - zram-Größe nach dem Start (`zramctl`) – überschreibt die Vorgabe der Basis?
 - Startet das Smartphone-Link-Symbol in der Taskleiste KDE Connect trotzdem sofort? (dann Symbol ausblenden)
 - Startet Bazzite Steam auf dem Desktop über einen anderen Weg als den Autostart-Ordner?
+- Installation aus dem ISO: Anaconda-Profil, `%pre`/`%include` mit automatischer NVIDIA-Wahl, Secure-Boot-Schlüssel
 
 ---
 
@@ -281,7 +282,7 @@ Festgelegt in `system_files/usr/share/fenstra/mimeapps-defaults.list`; beim Bau 
 | Prozessor | 64 Bit, 4 Kerne (ca. ab 2015) | 6–8 Kerne |
 | Arbeitsspeicher | 8 GB (4 GB nutzbar, dann automatisch „Optimale Leistung“) | 16 GB |
 | Speicher | 64 GB **SSD** | 256 GB SSD |
-| Grafik | Vulkan 1.3 (Intel ab 6. Gen., AMD ab RX 400, NVIDIA ab GTX 900 → Image `fenstra-nvidia`) | eigene Grafikkarte fürs Spielen |
+| Grafik | Vulkan 1.3 (Intel ab 6. Gen., AMD ab RX 400, NVIDIA ab GTX 900 – Treiber wird beim Installieren automatisch gewählt) | eigene Grafikkarte fürs Spielen |
 | Start | UEFI (kein alter BIOS-/CSM-Modus) | Secure Boot möglich |
 
 Zusätzlich: Gaming-Paket 500 GB+ SSD · Engineering/Entwickler 16–32 GB RAM · Windows-VM (z. B. TIA Portal)
@@ -340,6 +341,10 @@ Beim Start der Live-Sitzung öffnet sich „Fenstra installieren“ und
 4. erklärt bei eingeschaltetem Secure Boot das einmalige Bestätigen des Schlüssels
    (blauer „MOK management“-Bildschirm, Kennwort `universalblue`, wie bei Bazzite),
 5. startet dann das Installationsprogramm (Anaconda).
+
+**Ein ISO für alle Rechner:** Das Live-System läuft auf jeder Grafikkarte (bei NVIDIA mit dem einfachen
+Treiber). Beim Installieren erkennt `usr/libexec/fenstra/grafik-erkennen` eine NVIDIA-Grafikkarte, und
+Anaconda lädt dann automatisch `fenstra-nvidia` statt `fenstra` (Kickstart mit `%pre` und `%include`).
 
 Das ISO entsteht nach dem „Container-native ISO contract“ des neuen Titanoboa: Die Live-Schicht
 `iso/Containerfile.live` (Skript `iso/live-build.sh`, Startmenü `iso/iso.yaml`) baut auf dem fertigen

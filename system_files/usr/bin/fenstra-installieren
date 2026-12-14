@@ -96,7 +96,19 @@ blauer Bildschirm („MOK management“). Dort mit den Pfeiltasten:
 Danach startet Fenstra ganz normal. Ohne diesen Schritt startet Fenstra nicht."
 fi
 
-# 5. Installationsprogramm starten
+# 5. Grafikkarte: passende Fenstra-Variante wird automatisch geladen
+if [[ "$(/usr/libexec/fenstra/grafik-erkennen 2>/dev/null)" == nvidia ]]; then
+    kdialog --title "$TITEL" --msgbox \
+"Eine NVIDIA-Grafikkarte wurde erkannt.
+
+Fenstra wird automatisch mit dem passenden NVIDIA-Treiber installiert –
+für volle Leistung bei Spielen, CAD und Video. Sie müssen nichts auswählen.
+
+(Hier im Ausprobier-Modus läuft noch ein einfacher Grafiktreiber,
+deshalb kann die Darstellung jetzt etwas langsamer sein.)"
+fi
+
+# 6. Installationsprogramm starten
 cmd=""
 if [[ -s "$INSTALLER_EXEC" ]]; then
     cmd=$(head -n1 "$INSTALLER_EXEC")

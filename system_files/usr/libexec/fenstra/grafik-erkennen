@@ -1,0 +1,13 @@
+#!/usr/bin/bash
+# Gibt „nvidia“ aus, wenn eine NVIDIA-Grafikkarte eingebaut ist, sonst „standard“.
+# Liest nur /sys (keine Zusatzprogramme nötig) – genutzt vom Installationsprogramm.
+# PCI-Klasse 0x03xxxx = Grafik, Hersteller 0x10de = NVIDIA.
+pci="${FENSTRA_PCI:-/sys/bus/pci/devices}"
+for geraet in "$pci"/*; do
+    [[ -r "$geraet/vendor" && -r "$geraet/class" ]] || continue
+    if [[ "$(<"$geraet/vendor")" == 0x10de && "$(<"$geraet/class")" == 0x03* ]]; then
+        echo nvidia
+        exit 0
+    fi
+done
+echo standard

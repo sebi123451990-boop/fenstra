@@ -3,11 +3,13 @@
 # (livesys), Installationsprogramm (Anaconda), EFI-Bootdateien und /usr/lib/bootc-image-builder/iso.yaml.
 #   sudo podman build --cap-add sys_admin --security-opt label=disable \
 #       --build-arg BASE_IMAGE=ghcr.io/NAME/fenstra:latest --build-arg IMAGE_REF=ghcr.io/NAME/fenstra:latest \
+#       --build-arg IMAGE_REF_NVIDIA=ghcr.io/NAME/fenstra-nvidia:latest \
 #       -f iso/Containerfile.live -t localhost/fenstra-live .
 ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
 ARG IMAGE_REF
+ARG IMAGE_REF_NVIDIA
 COPY iso /src
 RUN --mount=type=cache,target=/var/tmp/libdnf5,id=libdnf5 \
-    IMAGE_REF="${IMAGE_REF}" bash /src/live-build.sh
+    IMAGE_REF="${IMAGE_REF}" IMAGE_REF_NVIDIA="${IMAGE_REF_NVIDIA}" bash /src/live-build.sh
 RUN rm -rf /src
