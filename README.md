@@ -342,6 +342,11 @@ Beim Start der Live-Sitzung öffnet sich „Fenstra installieren“ und
    (blauer „MOK management“-Bildschirm, Kennwort `universalblue`, wie bei Bazzite),
 5. startet dann das Installationsprogramm (Anaconda).
 
+**Direkte Installation wie ein Windows-Setup:** Vom USB-Stick ist „Fenstra installieren“ vorausgewählt.
+In diesem Modus wird die Desktop-Oberfläche ausgeblendet; es erscheinen nur die Setup-Hinweise
+(inkl. WLAN-Einrichtung) und das Installationsprogramm, am Ende „Jetzt neu starten“. Wer abbricht,
+landet im normalen Ausprobier-Desktop. „Fenstra ausprobieren (ohne Installation)“ ist der zweite Eintrag.
+
 **Ein ISO für alle Rechner:** Das Live-System läuft auf jeder Grafikkarte (bei NVIDIA mit dem einfachen
 Treiber). Beim Installieren erkennt `usr/libexec/fenstra/grafik-erkennen` eine NVIDIA-Grafikkarte, und
 Anaconda lädt dann automatisch `fenstra-nvidia` statt `fenstra` (Kickstart mit `%pre` und `%include`).

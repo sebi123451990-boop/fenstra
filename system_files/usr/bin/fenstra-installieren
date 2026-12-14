@@ -2,11 +2,45 @@
 # „Fenstra installieren“ – läuft im Live-System vom USB-Stick.
 # Prüft vorab auf Windows und BitLocker, erklärt die richtige Auswahl
 # und startet dann das (immer interaktive) Installationsprogramm.
+#
+# Direkter Installationsmodus (wie ein Windows-Setup): Startmenü-Eintrag „Fenstra installieren“
+# setzt fenstra.installieren auf der Kernel-Befehlszeile; der Autostart ruft dann
+# „fenstra-installieren --auto“ auf. Die Desktop-Oberfläche wird ausgeblendet, nur das Setup
+# ist zu sehen. Bei Abbruch erscheint der normale Ausprobier-Desktop.
 # shellcheck disable=SC1111
 set -euo pipefail
 
 TITEL="Fenstra installieren"
 INSTALLER_EXEC=/usr/share/fenstra/installer-exec   # vom ISO-Bau hinterlegt
+
+direkt=0
+if [[ "${1:-}" == --auto ]]; then
+    # Autostart: nur im Installationsmodus, beim Ausprobieren bleibt der Desktop ungestört
+    grep -qw fenstra.installieren /proc/cmdline 2>/dev/null || exit 0
+    direkt=1
+fi
+
+oberflaeche_aus() {
+    systemctl --user stop plasma-plasmashell.service >/dev/null 2>&1 \
+        || kquitapp6 plasmashell >/dev/null 2>&1 || true
+}
+oberflaeche_an() {
+    systemctl --user start plasma-plasmashell.service >/dev/null 2>&1 \
+        || { nohup plasmashell >/dev/null 2>&1 & } || true
+}
+if (( direkt )); then
+    oberflaeche_aus
+    trap oberflaeche_an EXIT          # Abbruch → normaler Ausprobier-Desktop
+    kdialog --title "$TITEL" --msgbox \
+"Willkommen bei Fenstra!
+
+Dieses Setup installiert Fenstra auf Ihrem Computer.
+Es dauert etwa 15–30 Minuten und führt Sie Schritt für Schritt.
+
+Sie möchten Fenstra erst ausprobieren? Klicken Sie später einfach auf
+„Abbrechen“ – dann erscheint der normale Desktop, ohne dass etwas installiert wird." \
+        --ok-label "Weiter"
+fi
 
 windows=0
 bitlocker=0
@@ -28,13 +62,18 @@ externen Laufwerk oder in der Cloud gesichert sein." \
 
 # Internet: Fenstra wird während der Installation heruntergeladen
 while [[ "$(nmcli -t networking connectivity 2>/dev/null)" != "full" ]]; do
-    kdialog --title "$TITEL" --warningyesno \
+    antwort=0
+    kdialog --title "$TITEL" --warningyesnocancel \
 "Keine Internetverbindung.
 
 Fenstra wird während der Installation aus dem Internet geladen (einige GB).
-Bitte verbinden Sie sich zuerst – WLAN finden Sie unten rechts in der Taskleiste
-beim Netzwerk-Symbol – oder stecken Sie ein Netzwerkkabel ein." \
-        --yes-label "Erneut prüfen" --no-label "Abbrechen" || exit 0
+Bitte mit einem WLAN verbinden oder ein Netzwerkkabel einstecken." \
+        --yes-label "WLAN einrichten" --no-label "Erneut prüfen" --cancel-label "Abbrechen" || antwort=$?
+    case $antwort in
+        0) kcmshell6 kcm_networkmanagement >/dev/null 2>&1 || nm-connection-editor >/dev/null 2>&1 || true ;;
+        1) sleep 2 ;;
+        *) exit 0 ;;
+    esac
 done
 
 # 2. BitLocker
@@ -124,6 +163,28 @@ if [[ -z "$cmd" ]]; then
 fi
 # Desktop-Platzhalter (%f, %U …) aus dem Exec-Eintrag entfernen
 cmd=$(printf '%s' "$cmd" | sed 's/ %[fFuUdDnNickvm]//g')
-# Absichtlich ungequotet: Exec-Zeile kann Programm + Argumente enthalten
-# shellcheck disable=SC2086
-exec $cmd
+if (( ! direkt )); then
+    # Absichtlich ungequotet: Exec-Zeile kann Programm + Argumente enthalten
+    # shellcheck disable=SC2086
+    exec $cmd
+fi
+
+# Direkter Modus: Installer starten und danach neu starten lassen
+while true; do
+    # shellcheck disable=SC2086
+    $cmd || true
+    antwort=0
+    kdialog --title "$TITEL" --yesnocancel \
+"Wurde die Installation abgeschlossen?
+
+• Ja: Computer neu starten. Ziehen Sie den USB-Stick ab, sobald der
+  Bildschirm schwarz wird – danach startet Fenstra von der Festplatte.
+• Nein: Installationsprogramm noch einmal öffnen.
+• Abbrechen: Fenstra ohne Installation ausprobieren." \
+        --yes-label "Jetzt neu starten" --no-label "Installation wiederholen" --cancel-label "Ausprobieren" || antwort=$?
+    case $antwort in
+        0) trap - EXIT; systemctl reboot; exit 0 ;;
+        1) continue ;;
+        *) exit 0 ;;
+    esac
+done

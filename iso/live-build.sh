@@ -108,7 +108,7 @@ cat > /etc/xdg/autostart/fenstra-installieren.desktop <<'DESK'
 [Desktop Entry]
 Type=Application
 Name=Fenstra installieren
-Exec=/usr/bin/fenstra-installieren
+Exec=/usr/bin/fenstra-installieren --auto
 OnlyShowIn=KDE;
 X-KDE-autostart-phase=2
 DESK
