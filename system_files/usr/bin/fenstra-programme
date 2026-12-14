@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Windows-Programme verwalten – wie „Programme und Features“ unter Windows.
+
+Zeigt alle Sandkästen (Wine-Prefixe) mit den darin installierten Programmen.
+Starten, neu installieren, Einstellungen, Komponenten nachinstallieren,
+Windows-Deinstallation oder Sandkasten komplett entfernen.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "share/fenstra/python"))
+sys.path.insert(0, "/usr/share/fenstra/python")
+
+from PyQt6.QtCore import Qt  # noqa: E402
+from PyQt6.QtGui import QIcon  # noqa: E402
+from PyQt6.QtWidgets import (QFileDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton,  # noqa: E402
+                             QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+
+from fenstra_i18n import t  # noqa: E402
+from fenstra_qt import app, starte  # noqa: E402
+
+RUN = "fenstra-run"
+STATUS_TEXT = {"gut": "läuft gut", "eingeschränkt": "eingeschränkt", "vm": "nur in Windows-VM",
+               "unbekannt": "–"}
+LAUFZEIT_TEXT = {"wine": "Wine", "proton": "Proton (Spiel)", "vm": "Windows-VM", "native": "–"}
+
+
+def sandkaesten(run_befehl: list[str] | None = None) -> list[dict]:
+    befehl = (run_befehl or [RUN]) + ["--list", "--json"]
+    try:
+        ausgabe = subprocess.run(befehl, capture_output=True, text=True, timeout=30).stdout
+        return json.loads(ausgabe or "[]")
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+        return []
+
+
+class Programme(QWidget):
+    def __init__(self, run_befehl: list[str] | None = None):
+        super().__init__()
+        self.run_befehl = run_befehl or [RUN]
+        self.setObjectName("fenstra-seite")
+        self.setWindowTitle(t("Windows-Programme verwalten"))
+        self.resize(860, 560)
+        v = QVBoxLayout(self)
+        titel = QLabel(t("Windows-Programme deinstallieren oder ändern"))
+        titel.setProperty("rolle", "titel")
+        v.addWidget(titel)
+        hinweis = QLabel(t("Jedes Windows-Programm läuft in einem eigenen Sandkasten. Wählen Sie ein "
+                           "Programm aus und klicken Sie auf eine der Schaltflächen."))
+        hinweis.setProperty("rolle", "untertitel")
+        hinweis.setWordWrap(True)
+        v.addWidget(hinweis)
+
+        leiste = QHBoxLayout()
+        self.knoepfe = {}
+        for schluessel, text, icon, aktion in [
+            ("starten", t("Starten"), "media-playback-start", self.starten),
+            ("installieren", t("Neues Programm installieren…"), "list-add", self.installieren),
+            ("einstellungen", t("Einstellungen"), "configure", self.einstellungen),
+            ("komponenten", t("Komponenten nachinstallieren"), "run-build-install", self.komponenten),
+            ("deinstallieren", t("Deinstallieren…"), "edit-delete", self.deinstallieren),
+            ("entfernen", t("Komplett entfernen"), "edit-delete-remove", self.entfernen),
+        ]:
+            k = QPushButton(QIcon.fromTheme(icon), text)
+            k.clicked.connect(aktion)
+            leiste.addWidget(k)
+            self.knoepfe[schluessel] = k
+        leiste.addStretch()
+        v.addLayout(leiste)
+
+        self.baum = QTreeWidget()
+        self.baum.setHeaderLabels([t("Name"), t("Läuft unter Fenstra"), t("Art")])
+        self.baum.setColumnWidth(0, 420)
+        self.baum.setColumnWidth(1, 180)
+        self.baum.itemSelectionChanged.connect(self.auswahl_geaendert)
+        self.baum.itemDoubleClicked.connect(lambda *_: self.starten())
+        v.addWidget(self.baum, 1)
+        self.leer = QLabel(t("Noch keine Windows-Programme installiert. Doppelklicken Sie einfach auf eine "
+                             "Setup-Datei (.exe oder .msi) – oder auf „Neues Programm installieren…“."))
+        self.leer.setWordWrap(True)
+        self.leer.setProperty("rolle", "hinweis")
+        v.addWidget(self.leer)
+        self.laden()
+
+    # -------------------------------------------------------------- Daten
+    def laden(self) -> None:
+        self.baum.clear()
+        daten = sandkaesten(self.run_befehl)
+        for sk in daten:
+            eintrag = QTreeWidgetItem([sk["anzeigename"], t(STATUS_TEXT.get(sk["status"], sk["status"])),
+                                       t(LAUFZEIT_TEXT.get(sk["laufzeit"], sk["laufzeit"]))])
+            eintrag.setIcon(0, QIcon.fromTheme("wine"))
+            eintrag.setData(0, Qt.ItemDataRole.UserRole, {"sandkasten": sk["name"]})
+            for prog in sk["programme"]:
+                kind = QTreeWidgetItem([prog["name"], "", ""])
+                kind.setIcon(0, QIcon.fromTheme("application-x-ms-dos-executable"))
+                kind.setData(0, Qt.ItemDataRole.UserRole, {"sandkasten": sk["name"], "lnk": prog["pfad"]})
+                eintrag.addChild(kind)
+            self.baum.addTopLevelItem(eintrag)
+            eintrag.setExpanded(True)
+        self.leer.setVisible(not daten)
+        self.auswahl_geaendert()
+
+    def gewaehlt(self) -> dict | None:
+        items = self.baum.selectedItems()
+        return items[0].data(0, Qt.ItemDataRole.UserRole) if items else None
+
+    def auswahl_geaendert(self) -> None:
+        g = self.gewaehlt()
+        for k in ("einstellungen", "komponenten", "deinstallieren", "entfernen"):
+            self.knoepfe[k].setEnabled(g is not None)
+        self.knoepfe["starten"].setEnabled(bool(g and g.get("lnk")))
+
+    # -------------------------------------------------------------- Aktionen
+    def run(self, *args: str) -> None:
+        starte(self.run_befehl + list(args))
+
+    def starten(self) -> None:
+        g = self.gewaehlt()
+        if g and g.get("lnk"):
+            self.run(g["lnk"])
+
+    def installieren(self) -> None:
+        datei, _ = QFileDialog.getOpenFileName(self, t("Setup-Datei auswählen"), str(Path.home() / "Downloads"),
+                                               "Windows-Programme (*.exe *.msi);;Alle Dateien (*)")
+        if datei:
+            self.run(datei)
+
+    def einstellungen(self) -> None:
+        if g := self.gewaehlt():
+            self.run("--config", g["sandkasten"])
+
+    def komponenten(self) -> None:
+        if g := self.gewaehlt():
+            self.run("--tricks", g["sandkasten"])
+
+    def deinstallieren(self) -> None:
+        if g := self.gewaehlt():
+            self.run("--uninstaller", g["sandkasten"])
+
+    def entfernen(self) -> None:
+        g = self.gewaehlt()
+        if not g:
+            return
+        antwort = QMessageBox.warning(
+            self, t("Komplett entfernen"),
+            f"Den Sandkasten „{g['sandkasten']}“ mit allen darin installierten Programmen und "
+            "deren Einstellungen löschen?\n\nEigene Dokumente sind davon nicht betroffen.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel)
+        if antwort == QMessageBox.StandardButton.Yes:
+            subprocess.run(self.run_befehl + ["--delete", g["sandkasten"], "--yes"])
+            self.laden()
+
+
+def main() -> int:
+    a = app(t("Windows-Programme verwalten"), "fenstra-programme", "wine")
+    fenster = Programme()
+    fenster.show()
+    return a.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

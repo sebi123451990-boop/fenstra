@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Domäne beitreten
+Name[en]=Join a domain
+Comment=Diesen Computer einer Firmen-Domäne (Active Directory) hinzufügen
+Comment[en]=Add this computer to a company domain (Active Directory)
+Exec=/usr/bin/fenstra-domaene
+Icon=network-workgroup
+Terminal=false
+Categories=Settings;System;
+Keywords=Domäne;Active Directory;AD;Firma;Arbeitsgruppe;Netzwerkanmeldung;domain;

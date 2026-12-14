@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# „OneDrive“ – Microsoft OneDrive mit dem Ordner ~/OneDrive verbinden.
+# Nutzt den freien OneDrive-Client für Linux; Anmeldung über den Browser.
+#   fenstra-onedrive            verbinden (oder Status, falls schon verbunden)
+#   fenstra-onedrive trennen    Verbindung trennen (Dateien bleiben auf dem Computer)
+# shellcheck disable=SC1111
+set -euo pipefail
+
+TITEL="OneDrive"
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}/onedrive"
+TOKEN="$CONF/refresh_token"
+ORDNER="$HOME/OneDrive"
+
+kd() { kdialog --title "$TITEL" "$@"; }
+command -v onedrive >/dev/null || { kd --error "Der OneDrive-Client ist nicht installiert."; exit 1; }
+
+trennen() {
+    kd --warningcontinuecancel "OneDrive trennen?
+
+Die Dateien in „$ORDNER“ bleiben auf diesem Computer, werden aber nicht mehr abgeglichen." \
+        --continue-label "Trennen" || exit 0
+    systemctl --user disable --now onedrive.service >/dev/null 2>&1 || true
+    onedrive --logout >/dev/null 2>&1 || rm -f "$TOKEN"
+    fenstra-dieser-pc --aktualisieren >/dev/null 2>&1 || true
+    kd --msgbox "OneDrive wurde getrennt."
+}
+
+verbinden() {
+    if [[ -f "$TOKEN" ]]; then
+        if kd --yes-label "Ordner öffnen" --no-label "Trennen …" --yesno "OneDrive ist verbunden.
+Ihre Dateien liegen in: $ORDNER"; then
+            dolphin --new-window "$ORDNER" >/dev/null 2>&1 &
+        else
+            trennen
+        fi
+        exit 0
+    fi
+    kd --yes-label "Anmelden" --no-label "Abbrechen" --yesno "OneDrive mit Fenstra verbinden
+
+Ihre OneDrive-Dateien werden in den Ordner „OneDrive“ in Ihren Eigenen Dateien
+heruntergeladen und danach automatisch in beide Richtungen abgeglichen.
+
+Hinweis: Anders als unter Windows werden alle Dateien vollständig heruntergeladen
+(keine „Dateien bei Bedarf“). Achten Sie auf genug freien Speicherplatz." || exit 0
+
+    local tmp auth antwort pid url eingabe
+    tmp=$(mktemp -d)
+    auth="$tmp/anmeldung"; antwort="$tmp/antwort"
+    mkdir -p "$ORDNER"
+    onedrive --sync --auth-files "$auth:$antwort" >"$tmp/protokoll" 2>&1 &
+    pid=$!
+    for _ in $(seq 1 60); do [[ -s "$auth" ]] && break; sleep 0.5; done
+    if [[ ! -s "$auth" ]]; then
+        kill "$pid" 2>/dev/null || true
+        kd --error "Die Anmeldung konnte nicht gestartet werden (Internetverbindung?)."
+        exit 1
+    fi
+    url=$(head -n1 "$auth")
+    xdg-open "$url" >/dev/null 2>&1 &
+    eingabe=$(kd --inputbox "Im Browser hat sich die Microsoft-Anmeldung geöffnet.
+
+1. Melden Sie sich mit Ihrem Microsoft-Konto an und erlauben Sie den Zugriff.
+2. Danach zeigt der Browser eine leere Seite.
+3. Kopieren Sie die komplette Adresse dieser Seite aus der Adresszeile
+   (beginnt mit „https://login.microsoftonline.com/…?code=“) und fügen Sie sie hier ein:" "") \
+        || { kill "$pid" 2>/dev/null; exit 0; }
+    if [[ "$eingabe" != *"code="* ]]; then
+        kill "$pid" 2>/dev/null || true
+        kd --error "Das war nicht die richtige Adresse – sie muss „code=“ enthalten. Bitte erneut versuchen."
+        exit 1
+    fi
+    printf '%s\n' "$eingabe" > "$antwort"
+    for _ in $(seq 1 120); do [[ -f "$TOKEN" ]] && break; sleep 0.5; done
+    kill "$pid" 2>/dev/null || true
+    rm -rf "$tmp"
+    if [[ ! -f "$TOKEN" ]]; then
+        kd --error "Die Anmeldung ist fehlgeschlagen. Bitte erneut versuchen."
+        exit 1
+    fi
+    # Abgleich ab jetzt dauerhaft im Hintergrund (auch nach Neustart)
+    systemctl --user enable --now onedrive.service >/dev/null 2>&1 || true
+    fenstra-dieser-pc --aktualisieren >/dev/null 2>&1 || true
+    notify-send -a Fenstra -i folder-cloud "OneDrive verbunden" "Ihre Dateien werden jetzt nach $ORDNER geladen." || true
+}
+
+case "${1:-}" in
+    trennen) trennen ;;
+    *)       verbinden ;;
+esac

@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# Netzlaufwerke (Windows-Freigaben, SMB) mit Laufwerksbuchstaben verbinden (als root).
+#
+#   netzlaufwerk hinzufuegen BUCHSTABE SERVER FREIGABE [BENUTZER] [DOMAENE]
+#        Kennwort (falls Benutzer angegeben) kommt über die Standardeingabe – nie als Argument.
+#   netzlaufwerk entfernen BUCHSTABE
+#   netzlaufwerk liste
+#
+# Eingehängt wird unter /mnt/netz/BUCHSTABE – automatisch beim ersten Zugriff
+# (auch nach einem Neustart), für alle Programme sichtbar, auch für Windows-Programme.
+# shellcheck disable=SC1111
+set -euo pipefail
+
+FSTAB="${FENSTRA_FSTAB:-/etc/fstab}"
+DATEN="${FENSTRA_NETZ_CRED:-/etc/fenstra/netzlaufwerke}"
+WURZEL="${FENSTRA_NETZ_ROOT:-/mnt/netz}"
+MARKE="# fenstra-netzlaufwerk"
+
+fail() { echo "Fehler: $*" >&2; exit 1; }
+
+als_admin() {   # „liste“ darf jeder, Ändern nur der Administrator
+    if [[ $EUID -ne 0 && -z "${FENSTRA_TEST:-}" ]]; then
+        fail "bitte als Administrator ausführen"
+    fi
+}
+
+pruefe() {   # NAME WERT REGEX
+    [[ "$2" =~ $3 ]] || fail "ungültige Angabe für $1: „$2“"
+}
+
+systemd_neu() {
+    [[ -n "${FENSTRA_TEST:-}" ]] && return 0
+    systemctl daemon-reload
+    if [[ $# -gt 0 ]]; then
+        systemctl start "$(systemd-escape -p --suffix=automount "$1")" || true
+    fi
+}
+
+cmd_hinzufuegen() {
+    local l=${1:-} server=${2:-} freigabe=${3:-} benutzer=${4:-} domaene=${5:-}
+    pruefe Laufwerksbuchstabe "$l" '^[D-Z]$'
+    pruefe Server "$server" '^[A-Za-z0-9]([A-Za-z0-9.-]{0,252})$'
+    pruefe Freigabe "$freigabe" '^[A-Za-z0-9 ._$-]+(/[A-Za-z0-9 ._$-]+)*$'
+    [[ "$freigabe" != *..* ]] || fail "ungültige Freigabe"
+    [[ -z "$benutzer" ]] || pruefe Benutzer "$benutzer" '^[A-Za-z0-9._@ -]{1,64}$'
+    [[ -z "$domaene" ]] || pruefe Domäne "$domaene" '^[A-Za-z0-9.-]{1,64}$'
+    if grep -qx "$MARKE $l" "$FSTAB" 2>/dev/null; then
+        fail "Laufwerk $l: ist bereits verbunden"
+    fi
+
+    # Besitzer der Dateien = der Benutzer, der das Fenster geöffnet hat (von pkexec gesetzt)
+    local uid=${PKEXEC_UID:-${SUDO_UID:-$(id -u)}} gid
+    gid=$(id -g "$uid")
+
+    mkdir -p "$DATEN" "$WURZEL/$l"
+    chmod 0755 "$DATEN"
+    local opts="uid=$uid,gid=$gid,file_mode=0664,dir_mode=0775,iocharset=utf8,nofail,_netdev"
+    opts+=",x-systemd.automount,x-systemd.idle-timeout=600,x-systemd.mount-timeout=15"
+    if [[ -n "$benutzer" ]]; then
+        local kennwort=""
+        IFS= read -r kennwort || true
+        [[ "$kennwort" != *$'\n'* ]] || fail "ungültiges Kennwort"
+        local cred="$DATEN/$l.cred"
+        ( umask 077
+          printf 'username=%s\npassword=%s\n' "$benutzer" "$kennwort" > "$cred"
+          [[ -z "$domaene" ]] || printf 'domain=%s\n' "$domaene" >> "$cred" )
+        opts="credentials=$cred,$opts"
+    else
+        opts="guest,$opts"
+    fi
+    printf '\\\\%s\\%s\n' "$server" "${freigabe//\//\\}" > "$DATEN/$l.info"
+    chmod 0644 "$DATEN/$l.info"
+
+    local quelle="//$server/${freigabe// /\\040}"
+    printf '%s %s\n%s %s cifs %s 0 0\n' "$MARKE" "$l" "$quelle" "$WURZEL/$l" "$opts" >> "$FSTAB"
+    systemd_neu "$WURZEL/$l"
+    printf 'Netzlaufwerk %s: → \\\\%s\\%s verbunden\n' "$l" "$server" "$freigabe"
+}
+
+cmd_entfernen() {
+    local l=${1:-}
+    pruefe Laufwerksbuchstabe "$l" '^[D-Z]$'
+    grep -qx "$MARKE $l" "$FSTAB" 2>/dev/null || fail "Laufwerk $l: ist nicht verbunden"
+    if [[ -z "${FENSTRA_TEST:-}" ]]; then
+        systemctl stop "$(systemd-escape -p --suffix=automount "$WURZEL/$l")" 2>/dev/null || true
+        umount -l "$WURZEL/$l" 2>/dev/null || true
+    fi
+    # Markierungszeile und die folgende Zeile entfernen
+    awk -v m="$MARKE $l" 'skip { skip = 0; next } $0 == m { skip = 1; next } { print }' "$FSTAB" > "$FSTAB.neu"
+    cat "$FSTAB.neu" > "$FSTAB"      # Inhalt ersetzen, Rechte/SELinux-Kontext behalten
+    rm -f "$FSTAB.neu" "$DATEN/$l.cred" "$DATEN/$l.info"
+    rmdir "$WURZEL/$l" 2>/dev/null || true
+    systemd_neu
+    echo "Netzlaufwerk $l: getrennt"
+}
+
+cmd_liste() {
+    local l
+    while read -r l; do
+        printf '%s\t%s\n' "$l" "$(cat "$DATEN/$l.info" 2>/dev/null || echo '?')"
+    done < <(sed -n "s/^$MARKE \([D-Z]\)$/\1/p" "$FSTAB" 2>/dev/null)
+}
+
+case "${1:-}" in
+    hinzufuegen) shift; als_admin; cmd_hinzufuegen "$@" ;;
+    entfernen)   shift; als_admin; cmd_entfernen "$@" ;;
+    liste)       cmd_liste ;;
+    *)           fail "Aufruf: netzlaufwerk hinzufuegen|entfernen|liste …" ;;
+esac

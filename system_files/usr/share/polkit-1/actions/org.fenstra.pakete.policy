@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Fenstra</vendor>
+  <action id="org.fenstra.pakete">
+    <description>Zusatzpakete ändern</description>
+    <description xml:lang="en">Change extra packages</description>
+    <message>Zum Installieren oder Entfernen von Zusatzpaketen wird das Administrator-Kennwort benötigt.</message>
+    <message xml:lang="en">Authentication is required to install or remove extra packages.</message>
+    <icon_name>system-software-install</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/fenstra/pakete</annotate>
+  </action>
+</policyconfig>

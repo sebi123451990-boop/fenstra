@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Fenstra – Ersteinrichtung
+Exec=/usr/libexec/fenstra/first-login.sh
+OnlyShowIn=KDE;
+NoDisplay=true
+X-KDE-autostart-phase=1

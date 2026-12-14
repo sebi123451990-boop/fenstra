@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Hilfe und Support (Win+F1) – Offline-Hilfe mit Suche und Fernwartung."""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "share/fenstra/python"))
+sys.path.insert(0, "/usr/share/fenstra/python")
+
+from fenstra_i18n import sprache, t  # noqa: E402
+
+ORDNER = [Path(__file__).resolve().parent.parent / "share/fenstra/hilfe", Path("/usr/share/fenstra/hilfe")]
+
+
+def themen(code: str | None = None) -> list[tuple[str, str, str]]:
+    """(Datei-Kennung, Titel, Markdown) – sortiert nach Dateiname (01-…, 02-…)."""
+    code = code or sprache()
+    for basis in ORDNER:
+        for c in (code, "de"):
+            ordner = basis / c
+            if ordner.is_dir():
+                ergebnis = []
+                for datei in sorted(ordner.glob("*.md")):
+                    text = datei.read_text(encoding="utf-8")
+                    titel = text.splitlines()[0].lstrip("# ").strip() if text else datei.stem
+                    ergebnis.append((datei.stem, titel, text))
+                if ergebnis:
+                    return ergebnis
+    return []
+
+
+def suchen(liste, begriff: str):
+    worte = begriff.lower().split()
+    return [x for x in liste if all(w in x[2].lower() or w in x[1].lower() for w in worte)]
+
+
+def fenster():
+    from PyQt6.QtGui import QIcon
+    from PyQt6.QtWidgets import (QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem, QPushButton,
+                                 QSplitter, QTextBrowser, QVBoxLayout, QWidget)
+
+    from fenstra_qt import starte
+
+    class Hilfe(QWidget):
+        def __init__(self):
+            super().__init__()
+            self.setWindowTitle(t("Hilfe und Support"))
+            self.resize(980, 640)
+            self.alle = themen()
+            v = QVBoxLayout(self)
+            self.suche = QLineEdit()
+            self.suche.setPlaceholderText(t("Hilfe durchsuchen – z. B. „Drucker“ oder „Windows-Programm“"))
+            self.suche.setClearButtonEnabled(True)
+            self.suche.textChanged.connect(self.filtern)
+            v.addWidget(self.suche)
+            teiler = QSplitter()
+            self.liste = QListWidget()
+            self.liste.currentItemChanged.connect(self.zeigen)
+            self.text = QTextBrowser()
+            self.text.setOpenExternalLinks(True)
+            teiler.addWidget(self.liste)
+            teiler.addWidget(self.text)
+            teiler.setSizes([280, 700])
+            v.addWidget(teiler, 1)
+            unten = QHBoxLayout()
+            for beschriftung, icon, befehl in [
+                (t("Remoteunterstützung starten"), "preferences-desktop-remote-desktop",
+                 ["flatpak", "run", "com.rustdesk.RustDesk"]),
+                (t("Erste Schritte"), "help-about", ["fenstra-erste-schritte"]),
+                (t("Systemsteuerung"), "preferences-system", ["fenstra-systemsteuerung"]),
+            ]:
+                k = QPushButton(QIcon.fromTheme(icon), beschriftung)
+                k.clicked.connect(lambda _=False, b=befehl: starte(b))
+                unten.addWidget(k)
+            unten.addStretch()
+            v.addLayout(unten)
+            self.filtern("")
+
+        def filtern(self, begriff):
+            self.liste.clear()
+            from PyQt6.QtCore import Qt
+            for kennung, titel, text in suchen(self.alle, begriff):
+                eintrag = QListWidgetItem(titel)
+                eintrag.setData(Qt.ItemDataRole.UserRole, text)
+                self.liste.addItem(eintrag)
+            if self.liste.count():
+                self.liste.setCurrentRow(0)
+            else:
+                self.text.setMarkdown(t("Keine passenden Hilfethemen gefunden."))
+
+        def zeigen(self, eintrag, _alt=None):
+            if eintrag:
+                from PyQt6.QtCore import Qt
+                self.text.setMarkdown(eintrag.data(Qt.ItemDataRole.UserRole))
+
+    return Hilfe
+
+
+def main() -> int:
+    from fenstra_qt import app
+    a = app(t("Hilfe und Support"), "fenstra-hilfe", "help-contents")
+    f = fenster()()
+    f.show()
+    return a.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

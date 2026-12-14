@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Netzlaufwerk verbinden
+Name[en]=Map network drive
+Comment=Ordner im Netzwerk (Windows-Freigabe, NAS) mit Laufwerksbuchstaben verbinden
+Exec=/usr/bin/fenstra-netzlaufwerk
+Icon=folder-network
+Terminal=false
+Categories=Network;System;
+Keywords=Netzwerk;Freigabe;NAS;SMB;Samba;Laufwerk;Map;
+Actions=trennen;
+
+[Desktop Action trennen]
+Name=Netzlaufwerk trennen
+Exec=/usr/bin/fenstra-netzlaufwerk trennen

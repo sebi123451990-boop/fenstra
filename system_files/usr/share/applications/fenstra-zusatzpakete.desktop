@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Zusatzpakete hinzufügen oder entfernen
+Name[en]=Add or remove extra packages
+Comment=Gaming-, Engineering- und Entwickler-Paket ein- oder ausschalten
+Exec=/usr/bin/fenstra-zusatzpakete
+Icon=system-software-install
+Terminal=false
+Categories=Settings;System;
+Keywords=Windows-Features;Funktionen;Gaming;Spiele;Engineering;CAD;Entwickler;Programmieren;Visual Studio;Programme;Software;

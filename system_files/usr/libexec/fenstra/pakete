@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC1111
+# fenstra-pakete – Grundausstattung und gewählte Zusatzpakete installieren/entfernen.
+# Läuft als root: beim Systemstart (Dienst) und über pkexec aus dem Auswahlfenster.
+#
+#   pakete anwenden                  gespeicherte Auswahl herstellen (Grundausstattung immer)
+#   pakete auswahl [GRUPPE ...]      neue Auswahl speichern und herstellen (leer = keine Zusatzpakete)
+#   pakete status                    Auswahl und Gruppen anzeigen
+set -euo pipefail
+
+DIR="${FENSTRA_PAKETE_DIR:-/usr/share/fenstra/pakete}"
+STATE="${FENSTRA_STATE_DIR:-/var/lib/fenstra}"
+LOCK="${FENSTRA_LOCK:-/run/fenstra-pakete.lock}"
+APPS_DIR="${FENSTRA_APPS_DIR:-/usr/share/applications}"
+OVERRIDE_DIR="${FENSTRA_OVERRIDE_DIR:-/usr/local/share/applications}"
+AUSWAHL="$STATE/auswahl"
+VERWALTET="$STATE/verwaltet.list"   # was Fenstra selbst installiert hat
+GRUPPEN=(gaming engineering entwickler kreativ)
+
+fail() { echo "Fehler: $*" >&2; exit 1; }
+
+if [[ $EUID -ne 0 && -z "${FENSTRA_TEST:-}" ]]; then
+    fail "bitte als Administrator ausführen"
+fi
+
+gueltig() {
+    local g
+    for g in "${GRUPPEN[@]}"; do [[ "$g" == "$1" ]] && return 0; done
+    return 1
+}
+
+apps_von() { grep -Ev '^[[:space:]]*(#|$)' "$DIR/$1.list" | awk '{print $1}'; }
+
+gewaehlte_gruppen() {
+    [[ -f "$AUSWAHL" ]] || return 0
+    local g
+    while read -r g; do
+        if [[ -n "$g" ]] && gueltig "$g"; then echo "$g"; fi
+    done < "$AUSWAHL"
+}
+
+systemprogramme_anpassen() {
+    # Programme, die fest im Image stecken (z. B. Steam, NSIS-Oberfläche), gehören zu einem
+    # Paket („# Systemprogramme:“ in der Liste). Ohne das Paket werden sie im Startmenü ausgeblendet.
+    local g datei gewaehlt
+    local -a dateien
+    gewaehlt=$(gewaehlte_gruppen)
+    for g in "${GRUPPEN[@]}"; do
+        read -ra dateien <<< "$(sed -n 's/^# Systemprogramme: //p' "$DIR/$g.list")"
+        for datei in "${dateien[@]}"; do
+            if grep -qx "$g" <<< "$gewaehlt"; then
+                rm -f "$OVERRIDE_DIR/$datei"
+            elif [[ -f "$APPS_DIR/$datei" ]]; then
+                mkdir -p "$OVERRIDE_DIR"
+                printf '[Desktop Entry]\nType=Application\nName=%s\nHidden=true\n' "${datei%.desktop}" \
+                    > "$OVERRIDE_DIR/$datei"
+            fi
+        done
+    done
+}
+
+kreativ_uebernehmen() {
+    # Frühere Versionen hatten GIMP, Inkscape und Kdenlive in der Grundausstattung. Wer sie schon hat
+    # und bereits gewählt hat, bekommt das Kreativ-Paket automatisch dazu – nichts wird weggenommen.
+    local marke="$STATE/kreativ-uebernommen" a
+    [[ -f "$marke" ]] && return 0
+    if [[ -f "$AUSWAHL" && -f "$VERWALTET" ]] && ! grep -qx kreativ "$AUSWAHL"; then
+        while read -r a; do
+            if grep -qx "$a" "$VERWALTET"; then
+                echo kreativ >> "$AUSWAHL"
+                echo "Kreativ-Paket übernommen (Programme waren schon installiert)"
+                break
+            fi
+        done < <(apps_von kreativ)
+    fi
+    touch "$marke"
+}
+
+cmd_anwenden() {
+    mkdir -p "$STATE"
+    kreativ_uebernehmen
+    flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+
+    local -A soll=() ist=()
+    local a g
+    while read -r a; do soll[$a]=1; done < <(apps_von basis)
+    while read -r g; do
+        while read -r a; do soll[$a]=1; done < <(apps_von "$g")
+    done < <(gewaehlte_gruppen)
+    while read -r a; do [[ -n "$a" ]] && ist[$a]=1; done < <(flatpak list --system --app --columns=application)
+
+    local fehler=0
+    for a in $(printf '%s\n' "${!soll[@]}" | sort); do
+        [[ -n "${ist[$a]:-}" ]] && continue
+        echo "==> Installiere $a"
+        if ! flatpak install --system --noninteractive flathub "$a"; then
+            echo "Warnung: $a konnte nicht installiert werden" >&2
+            fehler=1
+        fi
+    done
+
+    # Nur entfernen, was Fenstra selbst verwaltet und nicht mehr gewählt ist
+    if [[ -f "$VERWALTET" ]]; then
+        local entfernt=0
+        while read -r a; do
+            [[ -z "$a" || -n "${soll[$a]:-}" || -z "${ist[$a]:-}" ]] && continue
+            echo "==> Entferne $a"
+            if flatpak uninstall --system --noninteractive "$a"; then
+                entfernt=1
+            else
+                fehler=1
+            fi
+        done < "$VERWALTET"
+        if [[ $entfernt -eq 1 ]]; then
+            flatpak uninstall --system --noninteractive --unused || true
+        fi
+    fi
+
+    printf '%s\n' "${!soll[@]}" | sort > "$VERWALTET"
+    systemprogramme_anpassen
+    return $fehler
+}
+
+cmd_auswahl() {
+    local g
+    for g in "$@"; do gueltig "$g" || fail "unbekanntes Paket „$g“ (möglich: ${GRUPPEN[*]})"; done
+    mkdir -p "$STATE"
+    printf '%s\n' "$@" > "$AUSWAHL.neu"
+    chmod 0644 "$AUSWAHL.neu"
+    mv "$AUSWAHL.neu" "$AUSWAHL"
+    cmd_anwenden
+}
+
+cmd_status() {
+    if [[ -f "$AUSWAHL" ]]; then
+        echo "Gewählt: $(gewaehlte_gruppen | tr '\n' ' ')"
+    else
+        echo "Gewählt: (noch keine Entscheidung getroffen)"
+    fi
+    for g in basis "${GRUPPEN[@]}"; do
+        printf '  %-12s %s\n' "$g" "$(sed -n 's/^# Titel: //p' "$DIR/$g.list")"
+    done
+}
+
+mkdir -p "$(dirname "$LOCK")"
+exec 9>"$LOCK"
+flock 9   # nie zwei Installationen gleichzeitig
+
+case "${1:-anwenden}" in
+    anwenden) cmd_anwenden ;;
+    auswahl)  shift; cmd_auswahl "$@" ;;
+    status)   cmd_status ;;
+    *)        fail "Aufruf: pakete [anwenden | auswahl GRUPPE... | status]" ;;
+esac

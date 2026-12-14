@@ -1,0 +1,127 @@
+name: Image bauen
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 3 * * *"   # täglich neu bauen, damit Basis-Updates ankommen
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write   # für cosign (Signatur der Images)
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ausführrechte setzen (gehen beim Hochladen unter Windows verloren)
+        run: chmod +x system_files/usr/bin/* system_files/usr/libexec/fenstra/* build_files/*.sh build_files/*.py iso/*.sh
+      - name: Testwerkzeuge
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libegl1 libxkbcommon0 libfontconfig1 || true
+          pip install --quiet PyQt6 || true
+      - name: Tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python3 -m unittest discover -s tests -v
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    env:
+      SIGNIERT: ${{ secrets.SIGNING_SECRET != '' && 'ja' || 'nein' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: fenstra
+            base: ghcr.io/ublue-os/bazzite:stable
+          - name: fenstra-nvidia
+            base: ghcr.io/ublue-os/bazzite-nvidia:stable
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ausführrechte setzen (gehen beim Hochladen unter Windows verloren)
+        run: chmod +x system_files/usr/bin/* system_files/usr/libexec/fenstra/* build_files/*.sh build_files/*.py iso/*.sh
+
+      - name: Speicherplatz freimachen
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache
+          df -h /
+
+      - name: Bauen
+        run: |
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          podman build \
+            --build-arg BASE_IMAGE=${{ matrix.base }} \
+            --build-arg IMAGE_REPO=ghcr.io/$OWNER/${{ matrix.name }} \
+            -t ghcr.io/$OWNER/${{ matrix.name }}:latest \
+            -t ghcr.io/$OWNER/${{ matrix.name }}:$(date +%Y%m%d) .
+
+      - name: Veröffentlichen
+        if: github.event_name != 'pull_request'
+        run: |
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          echo "${{ secrets.GITHUB_TOKEN }}" | podman login ghcr.io -u ${{ github.actor }} --password-stdin
+          podman push --digestfile digest ghcr.io/$OWNER/${{ matrix.name }}:latest
+          podman push ghcr.io/$OWNER/${{ matrix.name }}:$(date +%Y%m%d)
+          echo "IMAGE=ghcr.io/$OWNER/${{ matrix.name }}@$(cat digest)" >> "$GITHUB_ENV"
+
+      # Signieren mit cosign – nur wenn das Geheimnis SIGNING_SECRET hinterlegt ist (siehe README).
+      # Installierte Systeme prüfen die Signatur bei jedem Update, wenn cosign.pub im Image liegt.
+      - name: cosign installieren
+        if: github.event_name != 'pull_request' && env.SIGNIERT == 'ja'
+        uses: sigstore/cosign-installer@v3
+      - name: Image signieren
+        if: github.event_name != 'pull_request' && env.SIGNIERT == 'ja'
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
+          COSIGN_PASSWORD: ""
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | cosign login ghcr.io -u ${{ github.actor }} --password-stdin
+          cosign sign --yes --key env://COSIGN_PRIVATE_KEY "$IMAGE"
+
+  # Installations-ISO (Live-System mit interaktivem Installationsprogramm).
+  # Wird nur auf Knopfdruck (Actions → „Image bauen“ → Run workflow) oder bei Versions-Tags gebaut.
+  iso:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [fenstra, fenstra-nvidia]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ausführrechte setzen (gehen beim Hochladen unter Windows verloren)
+        run: chmod +x system_files/usr/bin/* system_files/usr/libexec/fenstra/* build_files/*.sh build_files/*.py iso/*.sh
+
+      - name: Speicherplatz freimachen
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache
+
+      - name: Image-Adresse bestimmen
+        id: ref
+        run: echo "image=ghcr.io/$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')/${{ matrix.name }}:latest" >> "$GITHUB_OUTPUT"
+
+      - name: Live-ISO bauen (Titanoboa)
+        id: iso
+        uses: ublue-os/titanoboa@main
+        with:
+          image-ref: ${{ steps.ref.outputs.image }}
+          hook-post-rootfs: ${{ github.workspace }}/iso/configure-iso.sh
+
+      - name: Umbenennen und Prüfsumme
+        run: |
+          mkdir -p output
+          mv "${{ steps.iso.outputs.iso-dest }}" "output/${{ matrix.name }}.iso"
+          cd output && sha256sum "${{ matrix.name }}.iso" | tee "${{ matrix.name }}.iso-CHECKSUM"
+
+      - name: ISO bereitstellen
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}-iso
+          path: output/
+          retention-days: 7
+          compression-level: 0

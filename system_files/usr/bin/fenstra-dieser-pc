@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""„Dieser PC“ – Übersicht über alle Laufwerke wie unter Windows.
+
+Legt im Ordner ~/.local/share/fenstra/Dieser PC Verknüpfungen an:
+  Eigene Dateien · Windows (C:) · Netzlaufwerke (Z: …) · USB-Sticks und externe Platten
+Wird beim Anmelden und bei jedem eingesteckten/entfernten Laufwerk aktualisiert.
+
+  fenstra-dieser-pc              aktualisieren und im Explorer öffnen
+  fenstra-dieser-pc --aktualisieren   nur aktualisieren
+"""
+import getpass
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+HOME = Path.home()
+DATA = Path(os.environ.get("XDG_DATA_HOME", HOME / ".local/share"))
+ZIEL = Path(os.environ.get("FENSTRA_DIESER_PC", DATA / "fenstra" / "Dieser PC"))
+WIN_C = Path(os.environ.get("FENSTRA_WIN_MOUNT", "/run/fenstra/laufwerk-c"))
+NETZ = Path(os.environ.get("FENSTRA_NETZ_ROOT", "/mnt/netz"))
+NETZ_INFO = Path(os.environ.get("FENSTRA_NETZ_CRED", "/etc/fenstra/netzlaufwerke"))
+MEDIA = Path(os.environ.get("FENSTRA_MEDIA", f"/run/media/{getpass.getuser()}"))
+
+
+def eintraege() -> list[tuple[str, Path]]:
+    liste = [("Eigene Dateien", HOME)]
+    if (HOME / "OneDrive").is_dir():
+        liste.append(("OneDrive", HOME / "OneDrive"))
+    if WIN_C.is_dir() and any(WIN_C.iterdir()):
+        liste.append(("Windows (C:)", WIN_C))
+    if NETZ.is_dir():
+        for laufwerk in sorted(NETZ.iterdir()):
+            info = NETZ_INFO / f"{laufwerk.name}.info"
+            if not info.is_file():
+                continue
+            pfad = info.read_text(encoding="utf-8").strip()          # \\server\freigabe
+            teile = [t for t in pfad.split("\\") if t]
+            name = f"{teile[-1]} ({teile[0]})" if len(teile) >= 2 else pfad
+            liste.append((f"{name} ({laufwerk.name}:)", laufwerk))
+    if MEDIA.is_dir():
+        for medium in sorted(MEDIA.iterdir()):
+            if medium.is_dir():
+                liste.append((f"{medium.name} (Wechseldatenträger)", medium))
+    return liste
+
+
+def aktualisieren() -> None:
+    ZIEL.mkdir(parents=True, exist_ok=True)
+    for alt in ZIEL.iterdir():           # nur eigene Verknüpfungen entfernen
+        if alt.is_symlink():
+            alt.unlink()
+    for name, pfad in eintraege():
+        name = name.replace("/", "∕")
+        (ZIEL / name).symlink_to(pfad, target_is_directory=True)
+    (ZIEL / ".directory").write_text("[Desktop Entry]\nIcon=computer\n", encoding="utf-8")
+
+
+def main(argv: list[str]) -> int:
+    aktualisieren()
+    if "--aktualisieren" not in argv:
+        subprocess.Popen(["dolphin", "--new-window", str(ZIEL)],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

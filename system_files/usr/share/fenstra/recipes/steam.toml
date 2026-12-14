@@ -1,0 +1,6 @@
+id = "steam"
+name = "Steam"
+match = ["steamsetup*.exe"]
+runtime = "native"
+status = "gut"
+notes = "Steam ist bereits fest eingebaut (Startmenü → Spiele → Steam). Windows-Spiele laufen dort automatisch über Proton."

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Fenstra</vendor>
+  <!-- Einmalig Windows starten: wie ein normaler Neustart, ohne Kennwort -->
+  <action id="org.fenstra.windows-einmalig">
+    <description>Einmalig Windows starten</description>
+    <message>Für den Neustart in Windows wird eine Bestätigung benötigt.</message>
+    <icon_name>system-reboot</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/fenstra/windows-einmalig</annotate>
+  </action>
+  <!-- Startmenü reparieren: verändert die Bootreihenfolge, daher Administrator-Kennwort -->
+  <action id="org.fenstra.dualboot">
+    <description>Startmenü reparieren</description>
+    <message>Zum Reparieren des Startmenüs wird das Administrator-Kennwort benötigt.</message>
+    <icon_name>system-run</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/fenstra/dualboot</annotate>
+  </action>
+</policyconfig>

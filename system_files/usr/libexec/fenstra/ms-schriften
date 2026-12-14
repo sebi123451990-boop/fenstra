@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Lädt die klassischen Microsoft-Schriften (Arial, Times New Roman, Verdana, …)
+# aus dem „Core fonts for the Web“-Paket und installiert sie systemweit.
+# Microsoft erlaubt die Weitergabe nur unverändert, daher werden sie hier beim
+# ersten Start geladen statt im Image mitgeliefert.
+# Calibri/Cambria ersetzen die maßgleichen freien Schriften Carlito/Caladea (im Image).
+set -euo pipefail
+
+ZIEL="${FENSTRA_FONT_DIR:-/usr/local/share/fonts/ms-corefonts}"
+STAMP="${FENSTRA_STATE_DIR:-/var/lib/fenstra}/ms-schriften-fertig"
+QUELLE="https://downloads.sourceforge.net/corefonts"
+DATEIEN=(andale32 arial32 arialb32 comic32 courie32 georgi32 impact32 times32 trebuc32 verdan32 webdin32)
+
+[[ -f "$STAMP" ]] && { echo "Microsoft-Schriften bereits installiert."; exit 0; }
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$ZIEL"
+fehler=0
+for d in "${DATEIEN[@]}"; do
+    if curl -fsSL --retry 3 -o "$tmp/$d.exe" "$QUELLE/$d.exe"; then
+        cabextract -q -L -F '*.ttf' -d "$ZIEL" "$tmp/$d.exe" || fehler=1
+    else
+        echo "Warnung: $d.exe konnte nicht geladen werden" >&2
+        fehler=1
+    fi
+done
+chmod 0644 "$ZIEL"/*.ttf 2>/dev/null || true
+fc-cache -f "$ZIEL" >/dev/null 2>&1 || true
+
+if [[ $fehler -eq 0 ]]; then
+    mkdir -p "$(dirname "$STAMP")"
+    touch "$STAMP"
+    echo "Microsoft-Schriften installiert: $(find "$ZIEL" -name '*.ttf' | wc -l) Dateien"
+else
+    exit 1   # Dienst versucht es später erneut
+fi

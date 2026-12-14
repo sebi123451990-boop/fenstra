@@ -1,0 +1,12 @@
+# Titel: Entwickler-Tools
+# Beschreibung: Visual Studio Code, Rider (C#/.NET), GitHub Desktop, Meld, DBeaver, Podman Desktop, Installer-Werkzeuge (NSIS, Inno Setup)
+# Systemprogramme: fenstra-nsis.desktop fenstra-innosetup.desktop
+# Immer im System (Kommandozeile, unsichtbar): .NET SDK 10, git, makensis
+com.visualstudio.code
+com.jetbrains.Rider
+io.github.shiftey.Desktop
+org.gnome.meld
+com.github.tchx84.Flatseal
+io.dbeaver.DBeaverCommunity
+io.podman_desktop.PodmanDesktop
+org.flatpak.Builder

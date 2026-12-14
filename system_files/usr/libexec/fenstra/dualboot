@@ -1,0 +1,172 @@
+#!/usr/bin/env bash
+# fenstra-dualboot – Zusammenspiel mit einer vorhandenen Windows-Installation (als root)
+#
+#   dualboot pruefen         bei jedem Start: Windows im Startmenü (GRUB) eintragen/entfernen,
+#                            Fenstra in der UEFI-Bootreihenfolge an Platz 1 halten
+#   dualboot bootreparatur   Fenstra-Booteintrag neu anlegen (z. B. nach Windows-Update)
+# shellcheck disable=SC1111
+set -euo pipefail
+
+LIB="${FENSTRA_LIB:-/usr/libexec/fenstra/dualboot-lib.sh}"
+# shellcheck source=dualboot-lib.sh
+source "$LIB"
+
+USER_CFG="${FENSTRA_USER_CFG:-/boot/grub2/user.cfg}"
+STATE="${FENSTRA_STATE_DIR:-/var/lib/fenstra}"
+WIN_DESKTOP_OVERRIDE="${FENSTRA_WIN_OVERRIDE:-/usr/local/share/applications/fenstra-windows-starten.desktop}"
+ANFANG="### BEGIN fenstra-windows ###"
+ENDE="### END fenstra-windows ###"
+
+if [[ $EUID -ne 0 && -z "${FENSTRA_TEST:-}" ]]; then
+    echo "Fehler: bitte als Administrator ausführen" >&2
+    exit 1
+fi
+
+# /boot ist auf atomaren Systemen evtl. schreibgeschützt eingehängt
+boot_beschreibbar() {
+    local dir
+    dir=$(dirname "$USER_CFG")
+    [[ -w "$dir" ]] && return 0
+    if [[ -z "${FENSTRA_TEST:-}" ]] && mountpoint -q /boot; then
+        mount -o remount,rw /boot && return 0
+    fi
+    return 1
+}
+
+grub_block() {
+    local uuid=$1
+    cat <<EOF
+$ANFANG
+# Von Fenstra automatisch erstellt (fenstra-dualboot.service) – nicht von Hand ändern.
+# Auswahlmenü beim Start immer zeigen
+set timeout_style=menu
+set timeout=5
+# Dieser Eintrag steht vor den Linux-Einträgen. Damit nicht Windows zum Standard wird,
+# zeigt die Vorauswahl auf den ersten Fenstra-Eintrag (Position 1).
+if [ -z "\${default}" -o "\${default}" = "0" ]; then
+  set default=1
+fi
+menuentry 'Windows' --class windows --class os --id fenstra-windows {
+  insmod part_gpt
+  insmod fat
+  insmod chain
+  search --no-floppy --fs-uuid --set=root $uuid
+  chainloader /EFI/Microsoft/Boot/bootmgfw.efi
+}
+$ENDE
+EOF
+}
+
+grub_aktualisieren() {
+    local uuid=$1 alt neu
+    alt=""
+    [[ -f "$USER_CFG" ]] && alt=$(cat "$USER_CFG")
+    # vorhandenen Fenstra-Block entfernen, alles andere (z. B. GRUB-Passwort) behalten
+    neu=$(printf '%s\n' "$alt" | awk -v a="$ANFANG" -v e="$ENDE" '
+        $0 == a { skip = 1; next }
+        $0 == e { skip = 0; next }
+        !skip')
+    neu=$(printf '%s\n' "$neu" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')   # Leerzeilen am Ende weg
+    if [[ -n "$uuid" ]]; then
+        if [[ -n "$neu" ]]; then neu+=$'\n'; fi
+        neu+=$(grub_block "$uuid")
+    fi
+    if [[ "$neu" == "$alt" ]]; then
+        return 0
+    fi
+    boot_beschreibbar || { echo "Warnung: $USER_CFG nicht beschreibbar" >&2; return 1; }
+    if [[ -z "$neu" ]]; then
+        rm -f "$USER_CFG"
+    else
+        printf '%s\n' "$neu" > "$USER_CFG.neu"
+        mv "$USER_CFG.neu" "$USER_CFG"
+    fi
+    echo "GRUB-Startmenü aktualisiert ($USER_CFG)"
+}
+
+# Fenstra an Platz 1 der UEFI-Bootreihenfolge (Windows-Updates setzen sich gern davor)
+reihenfolge_sichern() {
+    local eigen reihe rest
+    eigen=$(efi_eintrag_fuer "$FENSTRA_EFI" || true)
+    [[ -n "$eigen" ]] || return 0
+    reihe=$(boot_reihenfolge)
+    [[ "${reihe%%,*}" == "$eigen" ]] && return 0
+    rest=$(printf '%s' "$reihe" | tr ',' '\n' | grep -vx "$eigen" | paste -sd, -)
+    efibootmgr -q -o "$eigen${rest:+,$rest}"
+    echo "Bootreihenfolge: $FENSTRA_LABEL wieder an erster Stelle"
+}
+
+windows_eintrag_anzeigen() {
+    local vorhanden=$1
+    mkdir -p "$STATE"
+    if [[ "$vorhanden" == 1 ]]; then
+        touch "$STATE/windows-vorhanden"
+        rm -f "$WIN_DESKTOP_OVERRIDE"
+    else
+        rm -f "$STATE/windows-vorhanden"
+        mkdir -p "$(dirname "$WIN_DESKTOP_OVERRIDE")"
+        printf '[Desktop Entry]\nType=Application\nName=Windows starten\nHidden=true\n' > "$WIN_DESKTOP_OVERRIDE"
+    fi
+}
+
+# Windows-Partition als „Windows (C:)“ einhängen – immer NUR LESEND, damit ein
+# im Ruhezustand/Schnellstart befindliches Windows nicht beschädigt werden kann.
+WIN_MOUNT="${FENSTRA_WIN_MOUNT:-/run/fenstra/laufwerk-c}"
+windows_einhaengen() {
+    [[ -n "${FENSTRA_TEST:-}" ]] && return 0
+    mountpoint -q "$WIN_MOUNT" && return 0
+    mkdir -p "$WIN_MOUNT"
+    local dev opts="ro,nodev,nosuid,noexec,umask=0022"
+    while read -r dev; do
+        if mount -t ntfs3 -o "$opts" "$dev" "$WIN_MOUNT" 2>/dev/null \
+            || mount -t ntfs-3g -o "$opts" "$dev" "$WIN_MOUNT" 2>/dev/null; then
+            if [[ -d "$WIN_MOUNT/Windows/System32" || -d "$WIN_MOUNT/WINDOWS/system32" ]]; then
+                echo "Windows-Laufwerk C: ($dev) schreibgeschützt unter $WIN_MOUNT"
+                return 0
+            fi
+            umount "$WIN_MOUNT"
+        fi
+    done < <(lsblk -rno PATH,FSTYPE 2>/dev/null | awk '$2 == "ntfs" { print $1 }')
+    rmdir "$WIN_MOUNT" 2>/dev/null || true
+}
+
+cmd_pruefen() {
+    local uuid=""
+    uuid=$(windows_esp_uuid || true)
+    if [[ -n "$uuid" ]]; then
+        echo "Windows gefunden (EFI-Partition $uuid)"
+        windows_eintrag_anzeigen 1
+    else
+        windows_eintrag_anzeigen 0
+    fi
+    grub_aktualisieren "$uuid" || true
+    reihenfolge_sichern || true
+    windows_einhaengen || true
+}
+
+cmd_bootreparatur() {
+    if [[ -n "$(efi_eintrag_fuer "$FENSTRA_EFI" || true)" ]]; then
+        reihenfolge_sichern
+        echo "Booteintrag vorhanden."
+        return 0
+    fi
+    local dev uuid
+    while read -r dev uuid _; do
+        esp_hat_datei "$dev" "$uuid" "$FENSTRA_EFI" || continue
+        local name disk nr
+        name=$(basename "$dev")
+        disk=/dev/$(lsblk -no PKNAME "$dev" | head -n1)
+        nr=$(cat "/sys/class/block/$name/partition")
+        efibootmgr -q -c -d "$disk" -p "$nr" -L "$FENSTRA_LABEL" -l '\EFI\fedora\shimx64.efi'
+        echo "Booteintrag „$FENSTRA_LABEL“ neu angelegt ($dev)."
+        return 0
+    done < <(esp_liste)
+    echo "Fehler: keine Fenstra-Installation gefunden." >&2
+    return 1
+}
+
+case "${1:-pruefen}" in
+    pruefen)       cmd_pruefen ;;
+    bootreparatur) cmd_bootreparatur ;;
+    *)             echo "Aufruf: dualboot [pruefen | bootreparatur]" >&2; exit 2 ;;
+esac

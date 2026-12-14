@@ -1,0 +1,11 @@
+[Unit]
+Description=Fenstra – „Dieser PC“ bei neuen Laufwerken aktualisieren
+
+[Path]
+PathChanged=/run/media/%u
+PathChanged=/run/fenstra
+PathChanged=/mnt/netz
+Unit=fenstra-dieser-pc.service
+
+[Install]
+WantedBy=default.target

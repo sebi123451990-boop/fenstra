@@ -1,0 +1,13 @@
+# Titel: Grundausstattung
+# Beschreibung: Browser, E-Mail, FTP, Medien, PDF, Bildbetrachter, Archive, Rechner, Fernwartung, Datensicherung
+# Immer installiert. Flathub-IDs, eine pro Zeile.
+org.mozilla.firefox
+org.mozilla.Thunderbird
+org.filezillaproject.Filezilla
+org.videolan.VLC
+org.kde.okular
+org.kde.gwenview
+org.kde.ark
+org.kde.kcalc
+com.rustdesk.RustDesk
+org.gnome.DejaDup

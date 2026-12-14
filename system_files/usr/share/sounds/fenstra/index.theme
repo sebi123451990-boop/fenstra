@@ -1,0 +1,8 @@
+[Sound Theme]
+Name=Fenstra
+Comment=Klänge von Fenstra
+Inherits=freedesktop
+Directories=stereo
+
+[stereo]
+OutputProfile=stereo

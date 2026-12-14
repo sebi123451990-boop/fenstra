@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Musik
+Name[en]=Music
+Exec=/usr/bin/fenstra-ort musik
+Icon=folder-music
+Terminal=false
+Categories=System;X-Fenstra-Orte;
+Keywords=Ordner;Eigene Dateien;

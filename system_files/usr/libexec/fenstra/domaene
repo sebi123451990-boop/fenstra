@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Fenstra – Computer einer Windows-Domäne (Active Directory) hinzufügen.  Läuft als root (pkexec).
+
+  domaene beitreten DOMAENE BENUTZER [--admins-duerfen-verwalten] [--rechnername NAME]
+        Kennwort des Domänen-Administrators kommt über die Standardeingabe – nie als Argument.
+  domaene verlassen
+  domaene status          (JSON; braucht kein root)
+
+Nach dem Beitritt melden sich Domänenbenutzer am Anmeldebildschirm mit ihrem Firmenkonto an
+(„max.muster“ oder „FIRMA\\max.muster“); das Benutzerverzeichnis wird beim ersten Mal angelegt.
+"""
+from __future__ import annotations
+
+import configparser
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+SSSD_CONF = Path(os.environ.get("FENSTRA_SSSD_CONF", "/etc/sssd/sssd.conf"))
+SUDOERS = Path(os.environ.get("FENSTRA_SUDOERS", "/etc/sudoers.d/fenstra-domaene"))
+
+DOMAENE_RE = re.compile(r"^(?=.{4,253}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$")
+BENUTZER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+RECHNER_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9-]{0,13}[A-Za-z0-9])?$")   # NetBIOS: max. 15 Zeichen
+
+
+class Fehler(Exception):
+    pass
+
+
+def laufe(befehl: list[str], eingabe: str | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(befehl, input=eingabe, capture_output=True, text=True)
+
+
+def status() -> dict:
+    r = laufe(["realm", "list", "--name-only"])
+    domaenen = [z.strip() for z in r.stdout.splitlines() if z.strip()] if r.returncode == 0 else []
+    return {"verbunden": bool(domaenen), "domaenen": domaenen}
+
+
+def sssd_anpassen(domaene: str) -> None:
+    """Kurze Anmeldenamen („max“ statt „max@firma.local“) und Benutzerverzeichnis /home/max."""
+    cp = configparser.RawConfigParser()
+    cp.optionxform = str
+    cp.read(SSSD_CONF, encoding="utf-8")
+    abschnitt = f"domain/{domaene.lower()}"
+    if not cp.has_section(abschnitt):
+        # realmd schreibt den Abschnitt normalerweise selbst – sonst passenden suchen
+        kandidaten = [s for s in cp.sections() if s.lower() == abschnitt]
+        if not kandidaten:
+            raise Fehler(f"sssd.conf enthält keinen Abschnitt [{abschnitt}]")
+        abschnitt = kandidaten[0]
+    cp.set(abschnitt, "use_fully_qualified_names", "False")
+    cp.set(abschnitt, "fallback_homedir", "/home/%u")
+    cp.set(abschnitt, "default_shell", "/bin/bash")
+    with SSSD_CONF.open("w", encoding="utf-8") as f:
+        cp.write(f)
+    SSSD_CONF.chmod(0o600)
+
+
+def admins_erlauben(erlauben: bool) -> None:
+    if erlauben:
+        SUDOERS.parent.mkdir(parents=True, exist_ok=True)
+        SUDOERS.write_text("# Fenstra: Domänen-Administratoren dürfen diesen Computer verwalten\n"
+                           "%domain\\ admins ALL=(ALL) ALL\n", encoding="utf-8")
+        SUDOERS.chmod(0o440)
+    elif SUDOERS.exists():
+        SUDOERS.unlink()
+
+
+def beitreten(domaene: str, benutzer: str, kennwort: str, admins: bool, rechnername: str | None) -> None:
+    if not DOMAENE_RE.match(domaene):
+        raise Fehler(f"Ungültiger Domänenname: {domaene!r} (Beispiel: firma.local)")
+    if not BENUTZER_RE.match(benutzer):
+        raise Fehler("Ungültiger Benutzername (nur Buchstaben, Ziffern, Punkt, Binde- und Unterstrich)")
+    if not kennwort:
+        raise Fehler("Kein Kennwort angegeben")
+    if "\n" in kennwort:
+        raise Fehler("Das Kennwort darf keinen Zeilenumbruch enthalten")
+    if rechnername is not None and not RECHNER_RE.match(rechnername):
+        raise Fehler("Ungültiger Computername (1–15 Zeichen: Buchstaben, Ziffern, Bindestrich)")
+    if status()["verbunden"]:
+        raise Fehler("Dieser Computer ist bereits Mitglied einer Domäne – bitte zuerst austreten")
+
+    if rechnername:
+        r = laufe(["hostnamectl", "set-hostname", rechnername])
+        if r.returncode != 0:
+            raise Fehler("Computername konnte nicht gesetzt werden: " + r.stderr.strip())
+
+    r = laufe(["realm", "discover", domaene])
+    if r.returncode != 0:
+        raise Fehler(f"Die Domäne „{domaene}“ wurde nicht gefunden. Ist der Computer im Firmennetz "
+                     "und zeigt der DNS-Server auf den Domänencontroller?")
+
+    r = laufe(["realm", "join", "--verbose", f"--user={benutzer}", domaene], eingabe=kennwort + "\n")
+    if r.returncode != 0:
+        text = (r.stderr or r.stdout).strip().splitlines()
+        letzte = text[-1] if text else "unbekannter Fehler"
+        if re.search(r"password|credentials|Kennwort|authenti|permission|Preauthentication|KDC", letzte, re.I):
+            letzte = "Benutzername oder Kennwort ist falsch, oder dem Konto fehlt das Recht, Computer hinzuzufügen."
+        raise Fehler("Beitritt fehlgeschlagen: " + letzte)
+
+    sssd_anpassen(domaene)
+    laufe(["authselect", "enable-feature", "with-mkhomedir"])
+    laufe(["systemctl", "enable", "--now", "oddjobd.service"])
+    laufe(["systemctl", "restart", "sssd.service"])
+    admins_erlauben(admins)
+
+
+def verlassen() -> None:
+    st = status()
+    if not st["verbunden"]:
+        raise Fehler("Dieser Computer ist keiner Domäne beigetreten")
+    for d in st["domaenen"]:
+        r = laufe(["realm", "leave", d])
+        if r.returncode != 0:
+            raise Fehler("Austritt fehlgeschlagen: " + (r.stderr or r.stdout).strip())
+    admins_erlauben(False)
+
+
+def main(argv: list[str]) -> int:
+    if not argv:
+        print(__doc__, file=sys.stderr)
+        return 2
+    try:
+        if argv[0] == "status":
+            print(json.dumps(status()))
+        elif argv[0] == "beitreten" and len(argv) >= 3:
+            admins = "--admins-duerfen-verwalten" in argv
+            rechner = None
+            if "--rechnername" in argv:
+                i = argv.index("--rechnername")
+                if i + 1 >= len(argv):
+                    raise Fehler("--rechnername ohne Namen")
+                rechner = argv[i + 1]
+            kennwort = sys.stdin.readline().rstrip("\n")
+            beitreten(argv[1], argv[2], kennwort, admins, rechner)
+            print("Willkommen in der Domäne " + argv[1])
+        elif argv[0] == "verlassen":
+            verlassen()
+            print("Der Computer hat die Domäne verlassen.")
+        else:
+            print(__doc__, file=sys.stderr)
+            return 2
+    except Fehler as e:
+        print(str(e), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

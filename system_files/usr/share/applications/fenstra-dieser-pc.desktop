@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Dieser PC
+Name[en]=This PC
+Comment=Alle Laufwerke: Eigene Dateien, Windows (C:), Netzlaufwerke, USB-Sticks
+Exec=/usr/bin/fenstra-dieser-pc
+Icon=computer
+Terminal=false
+Categories=System;FileManager;
+Keywords=Computer;Arbeitsplatz;Laufwerke;Festplatte;USB;C:;

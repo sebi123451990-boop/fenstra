@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=OneDrive
+Comment=Microsoft OneDrive mit dem Ordner „OneDrive“ verbinden
+Comment[en]=Connect Microsoft OneDrive to your OneDrive folder
+Exec=/usr/bin/fenstra-onedrive
+Icon=folder-cloud
+Terminal=false
+Categories=Network;FileTransfer;
+Keywords=Cloud;Microsoft;Synchronisation;Sync;
+Actions=trennen;
+
+[Desktop Action trennen]
+Name=OneDrive trennen
+Name[en]=Disconnect OneDrive
+Exec=/usr/bin/fenstra-onedrive trennen

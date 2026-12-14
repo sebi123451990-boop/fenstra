@@ -1,0 +1,33 @@
+[Plymouth Theme]
+Name=Fenstra
+Description=Startbildschirm von Fenstra
+ModuleName=two-step
+
+[two-step]
+Font=Poppins 12
+TitleFont=Poppins Light 26
+ImageDir=/usr/share/plymouth/themes/fenstra
+DialogHorizontalAlignment=.5
+DialogVerticalAlignment=.6
+TitleHorizontalAlignment=.5
+TitleVerticalAlignment=.3
+HorizontalAlignment=.5
+VerticalAlignment=.72
+WatermarkHorizontalAlignment=.5
+WatermarkVerticalAlignment=.42
+Transition=none
+TransitionDuration=0.0
+BackgroundStartColor=0x0b3d78
+BackgroundEndColor=0x031630
+ProgressBarBackgroundColor=0x0b2a52
+ProgressBarForegroundColor=0x8cd9ff
+MessageBelowAnimation=true
+
+[boot-up]
+UseEndAnimation=false
+
+[shutdown]
+UseEndAnimation=false
+
+[reboot]
+UseEndAnimation=false

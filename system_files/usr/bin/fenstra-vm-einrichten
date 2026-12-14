@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# „Windows-VM einrichten“ – Windows 11 mit wenigen Klicks in einer virtuellen Maschine.
+# Danach erscheinen Windows-Programme (z. B. TIA Portal) als normale Fenster in Fenstra.
+# shellcheck disable=SC1111
+set -euo pipefail
+
+TITEL="Windows-VM einrichten"
+CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/fenstra"
+DOWNLOAD="https://www.microsoft.com/de-de/software-download/windows11"
+
+kd() { kdialog --title "$TITEL" "$@"; }
+
+if [[ ! -e /dev/kvm ]]; then
+    kd --error "Dieser Computer unterstützt keine Hardware-Virtualisierung oder sie ist ausgeschaltet.
+
+Bitte im BIOS/UEFI „Intel VT-x“ bzw. „AMD-V/SVM“ einschalten und den Computer neu starten."
+    exit 1
+fi
+
+kd --yes-label "Weiter" --no-label "Abbrechen" --yesno "Mit diesem Assistenten wird Windows 11 in einer virtuellen Maschine installiert –
+vollautomatisch, ohne Microsoft-Konto.
+
+Sie brauchen:
+  • die Windows-11-ISO-Datei von Microsoft (kostenlos herunterladbar)
+  • eine Windows-11-Pro-Lizenz zum Aktivieren
+  • ca. 70 GB freien Speicher und 30–60 Minuten Zeit
+
+Danach laufen Windows-Programme wie TIA Portal als normale Fenster in Fenstra." || exit 0
+
+# 1. ISO
+if ! kd --yes-label "ISO auswählen" --no-label "Herunterladen" --yesno "Haben Sie die Windows-11-ISO-Datei schon heruntergeladen?
+
+Falls nicht: „Herunterladen“ öffnet die Seite von Microsoft.
+Dort „Datenträgerimage (ISO) für x64-Geräte herunterladen“ wählen,
+Sprache „Deutsch“ – und danach diesen Assistenten erneut starten."; then
+    xdg-open "$DOWNLOAD" >/dev/null 2>&1 &
+    exit 0
+fi
+iso=$(kd --getopenfilename "$HOME/Downloads" "Windows-ISO (*.iso *.ISO)") || exit 0
+
+# 2. Konto
+benutzer=$(kd --inputbox "Benutzername für Windows (nur Buchstaben und Ziffern):" "${USER//[^A-Za-z0-9]/}") || exit 0
+while true; do
+    k1=$(kd --password "Kennwort für „$benutzer“ in Windows (mind. 4 Zeichen):") || exit 0
+    k2=$(kd --password "Kennwort bitte wiederholen:") || exit 0
+    [[ "$k1" == "$k2" && ${#k1} -ge 4 ]] && break
+    kd --sorry "Die Kennwörter stimmen nicht überein oder sind zu kurz."
+done
+
+# 3. Leistung (Vorschlag: halber Arbeitsspeicher, max. 8 GB; halbe Kerne, max. 4)
+ram_mb=$(( $(awk '/MemTotal/ {print $2}' /proc/meminfo) / 1024 ))
+vorschlag_ram=$(( ram_mb / 2 )); (( vorschlag_ram > 8192 )) && vorschlag_ram=8192; (( vorschlag_ram < 4096 )) && vorschlag_ram=4096
+vorschlag_kerne=$(( $(nproc) / 2 )); (( vorschlag_kerne > 4 )) && vorschlag_kerne=4; (( vorschlag_kerne < 2 )) && vorschlag_kerne=2
+kd --yes-label "Installation starten" --no-label "Abbrechen" --warningyesno "Zusammenfassung:
+
+  Windows-ISO:      $(basename "$iso")
+  Benutzer:          $benutzer
+  Arbeitsspeicher:   $((vorschlag_ram / 1024)) GB (von $((ram_mb / 1024)) GB)
+  Prozessorkerne:    $vorschlag_kerne (von $(nproc))
+  Festplatte:        80 GB (wächst nach Bedarf)
+
+Die Installation läuft danach selbstständig.
+Sie können währenddessen normal weiterarbeiten." || exit 0
+
+if ! ausgabe=$(printf '%s\n%s\n' "$benutzer" "$k1" | pkexec /usr/libexec/fenstra/vm-einrichten "$iso" "$vorschlag_ram" "$vorschlag_kerne" 80 2>&1); then
+    kd --error "Die Windows-VM konnte nicht angelegt werden:
+
+$ausgabe"
+    exit 1
+fi
+
+# 4. Zugangsdaten für fenstra-vm (nur für diesen Benutzer lesbar)
+mkdir -p "$CONF_DIR"
+( umask 077
+  printf '# Fenstra – Zugangsdaten zur Windows-VM\nVM_NAME="windows"\nRDP_IP=""\nRDP_USER=%q\nRDP_PASS=%q\n' \
+      "$benutzer" "$k1" > "$CONF_DIR/vm.conf" )
+
+if kd --yes-label "Zuschauen" --no-label "Schließen" --yesno "Windows wird jetzt installiert (ca. 20–40 Minuten, mehrere Neustarts).
+
+Wenn der Windows-Desktop erscheint, ist alles fertig. Danach:
+  • Programme in Windows installieren (z. B. über „fenstra-vm desktop“)
+  • mit „Windows-Programm ins Startmenü“ als Fenster in Fenstra holen
+
+Hinweis: Zum späteren Starten der VM ohne Kennwort bitte einmal ab- und wieder anmelden."; then
+    virt-manager --connect qemu:///system --show-domain-console windows >/dev/null 2>&1 &
+fi

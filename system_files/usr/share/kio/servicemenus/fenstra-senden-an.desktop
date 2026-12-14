@@ -1,0 +1,32 @@
+[Desktop Entry]
+Type=Service
+MimeType=application/octet-stream;inode/directory;all/allfiles;
+Actions=zip;desktop;dokumente;email;
+X-KDE-Submenu=Senden an
+X-KDE-Submenu[en]=Send to
+Icon=document-send
+X-KDE-Priority=TopLevel
+
+[Desktop Action zip]
+Name=ZIP-komprimierter Ordner
+Name[en]=Compressed (zipped) folder
+Icon=application-zip
+Exec=fenstra-kontext zip %F
+
+[Desktop Action desktop]
+Name=Desktop (Verknüpfung erstellen)
+Name[en]=Desktop (create shortcut)
+Icon=user-desktop
+Exec=fenstra-kontext desktop %F
+
+[Desktop Action dokumente]
+Name=Dokumente
+Name[en]=Documents
+Icon=folder-documents
+Exec=fenstra-kontext dokumente %F
+
+[Desktop Action email]
+Name=E-Mail-Empfänger
+Name[en]=Mail recipient
+Icon=mail-send
+Exec=fenstra-kontext email %F

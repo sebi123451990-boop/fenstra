@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Hilfe und Support
+Name[en]=Help and Support
+Comment=Antworten auf häufige Fragen und Remoteunterstützung
+Comment[en]=Answers to common questions and remote assistance
+Exec=/usr/bin/fenstra-hilfe
+Icon=help-contents
+Terminal=false
+Categories=System;Documentation;
+Keywords=Hilfe;Help;Support;FAQ;Fragen;

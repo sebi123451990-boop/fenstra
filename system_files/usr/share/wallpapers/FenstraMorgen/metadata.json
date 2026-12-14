@@ -1,0 +1,12 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Fenstra"
+            }
+        ],
+        "Id": "FenstraMorgen",
+        "License": "CC-BY-SA-4.0",
+        "Name": "Fenstra Morgen"
+    }
+}

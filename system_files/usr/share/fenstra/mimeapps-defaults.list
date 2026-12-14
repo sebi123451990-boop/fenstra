@@ -1,0 +1,24 @@
+# Feste Standardprogramme von Fenstra
+# (Office-Dateien werden beim Bau automatisch OpenOffice zugeordnet)
+[Default Applications]
+# Webbrowser: Firefox
+x-scheme-handler/http=org.mozilla.firefox.desktop
+x-scheme-handler/https=org.mozilla.firefox.desktop
+text/html=org.mozilla.firefox.desktop
+application/xhtml+xml=org.mozilla.firefox.desktop
+application/x-extension-htm=org.mozilla.firefox.desktop
+application/x-extension-html=org.mozilla.firefox.desktop
+# E-Mail und Kalender: Thunderbird
+x-scheme-handler/mailto=org.mozilla.Thunderbird.desktop
+message/rfc822=org.mozilla.Thunderbird.desktop
+x-scheme-handler/mid=org.mozilla.Thunderbird.desktop
+text/calendar=org.mozilla.Thunderbird.desktop
+# FTP: FileZilla
+x-scheme-handler/ftp=org.filezillaproject.Filezilla.desktop
+x-scheme-handler/sftp=org.filezillaproject.Filezilla.desktop
+# Windows-Programme: fenstra-run
+application/x-ms-dos-executable=fenstra-run.desktop
+application/x-msdownload=fenstra-run.desktop
+application/x-msi=fenstra-run.desktop
+application/x-ms-shortcut=fenstra-run.desktop
+application/x-bat=fenstra-run.desktop

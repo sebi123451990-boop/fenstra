@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""Systemsteuerung – Kategorieansicht wie unter Windows 7.
+
+Acht Kategorien mit den wichtigsten Aufgaben; jede Aufgabe öffnet die passende
+KDE-Einstellungsseite oder ein Fenstra-Werkzeug. „Alle Einstellungen“ öffnet die
+vollständigen Systemeinstellungen.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "share/fenstra/python"))
+sys.path.insert(0, "/usr/share/fenstra/python")
+
+from PyQt6.QtCore import Qt  # noqa: E402
+from PyQt6.QtGui import QIcon  # noqa: E402
+from PyQt6.QtWidgets import (QGridLayout, QHBoxLayout, QLabel, QLineEdit, QScrollArea,  # noqa: E402
+                             QVBoxLayout, QWidget)
+
+from fenstra_i18n import t  # noqa: E402
+from fenstra_qt import GRUEN, Link, app, einstellungen, starte  # noqa: E402
+
+
+def kcm(name):
+    return lambda: einstellungen(name)
+
+
+def cmd(*befehl):
+    return lambda: starte(list(befehl))
+
+
+# (Titel, Symbol, [(Aufgabe, Aktion, Suchwörter)])
+KATEGORIEN = [
+    ("System und Sicherheit", "preferences-system", [
+        ("Sicherheitscenter", cmd("fenstra-sicherheit"), "wartungscenter virenschutz defender status"),
+        ("Updates", cmd("fenstra-update"), "windows update aktualisieren"),
+        ("Sichern und Wiederherstellen", cmd("flatpak", "run", "org.gnome.DejaDup"), "backup sicherung"),
+        ("Systeminformationen", kcm("kcm_about-distro"), "computer info version"),
+        ("Firewall", kcm("kcm_firewall"), "sicherheit"),
+        ("Energieoptionen", kcm("kcm_powerdevilprofilesconfig"), "akku strom energie"),
+        ("Leistung anpassen", cmd("fenstra-darstellung"), "schnell langsam effekte animationen visuelle leistungsoptionen"),
+        ("Startmenü reparieren", cmd("fenstra-startmenue-reparieren"), "boot grub dual"),
+        ("Einer Domäne beitreten", cmd("fenstra-domaene"), "active directory firma netzwerkanmeldung ad"),
+    ]),
+    ("Netzwerk und Internet", "preferences-system-network", [
+        ("Netzwerkverbindungen", kcm("kcm_networkmanagement"), "wlan wifi lan internet"),
+        ("Netzlaufwerk verbinden", cmd("fenstra-netzlaufwerk"), "freigabe nas smb"),
+        ("Bluetooth", kcm("kcm_bluetooth"), "funk kopfhörer"),
+        ("Proxy", kcm("kcm_proxy"), "internet"),
+        ("OneDrive verbinden", cmd("fenstra-onedrive"), "cloud microsoft synchronisieren"),
+    ]),
+    ("Hardware und Sound", "preferences-desktop-sound", [
+        ("Geräte und Drucker", kcm("kcm_printer_manager"), "drucker printer"),
+        ("Treiber installieren", cmd("fenstra-treiber"), "driver rpm"),
+        ("Scannen", cmd("skanpage"), "scanner einscannen"),
+        ("Sound", kcm("kcm_pulseaudio"), "lautstärke audio lautsprecher mikrofon"),
+        ("Anzeige", kcm("kcm_kscreen"), "bildschirm monitor auflösung"),
+        ("Maus", kcm("kcm_mouse"), "zeiger"),
+        ("Tastatur", kcm("kcm_keyboard"), "layout"),
+        ("Touchpad", kcm("kcm_touchpad"), "laptop"),
+        ("Smartphone-Link", cmd("kdeconnect-app"), "handy telefon android iphone kde connect"),
+    ]),
+    ("Programme", "system-software-install", [
+        ("Programme installieren und entfernen", cmd("plasma-discover"), "software deinstallieren"),
+        ("Windows-Programme verwalten", cmd("fenstra-programme"), "wine exe"),
+        ("Zusatzpakete hinzufügen oder entfernen", cmd("fenstra-zusatzpakete"), "windows-features gaming engineering entwickler"),
+        ("Standardprogramme", kcm("kcm_componentchooser"), "browser e-mail standard"),
+        ("Dateizuordnungen", kcm("kcm_filetypes"), "öffnen mit"),
+        ("Autostart", kcm("kcm_autostart"), "beim start"),
+        ("Windows-VM einrichten", cmd("fenstra-vm-einrichten"), "virtuelle maschine tia portal windows 11"),
+    ]),
+    ("Benutzerkonten und Jugendschutz", "system-users", [
+        ("Benutzerkonten", kcm("kcm_users"), "konto passwort kennwort"),
+        ("Jugendschutz", cmd("malcontent-control"), "kinder eltern kindersicherung"),
+        ("Anmeldebildschirm", kcm("kcm_sddm"), "login"),
+    ]),
+    ("Darstellung und Anpassung", "preferences-desktop-theme", [
+        ("Taskleiste und Startmenü", cmd("fenstra-darstellung"), "windows 7 hell dunkel startknopf"),
+        ("Hintergrundbild", kcm("kcm_wallpaper"), "desktop bild"),
+        ("Design", kcm("kcm_lookandfeel"), "aussehen theme"),
+        ("Farben", kcm("kcm_colors"), "dunkel hell"),
+        ("Schriftarten", kcm("kcm_fonts"), "schrift"),
+        ("Bildschirmsperre", kcm("kcm_screenlocker"), "sperren"),
+        ("Benachrichtigungen", kcm("kcm_notifications"), "hinweise"),
+    ]),
+    ("Zeit, Sprache und Region", "preferences-desktop-locale", [
+        ("Datum und Uhrzeit", kcm("kcm_clock"), "zeit uhr"),
+        ("Region und Sprache", kcm("kcm_regionandlang"), "deutsch format"),
+        ("Tastaturlayout", kcm("kcm_keyboard"), "sprache"),
+    ]),
+    ("Erleichterte Bedienung", "preferences-desktop-accessibility", [
+        ("Barrierefreiheit", kcm("kcm_access"), "sehen hören"),
+        ("Hilfe und Support", cmd("fenstra-hilfe"), "hilfe f1 anleitung fragen"),
+        ("Erste Schritte mit Fenstra", cmd("fenstra-erste-schritte"), "hilfe tour"),
+        ("Daten von Windows übernehmen", cmd("fenstra-umzug"), "umzug migration"),
+    ]),
+]
+
+
+class Kategorie(QWidget):
+    def __init__(self, titel, icon, aufgaben):
+        super().__init__()
+        self.titel = titel
+        self.links: list[tuple[Link, str]] = []
+        h = QHBoxLayout(self)
+        h.setContentsMargins(6, 6, 6, 12)
+        bild = QLabel()
+        bild.setPixmap(QIcon.fromTheme(icon).pixmap(48, 48))
+        bild.setAlignment(Qt.AlignmentFlag.AlignTop)
+        h.addWidget(bild)
+        v = QVBoxLayout()
+        v.setSpacing(2)
+        erste = aufgaben[0]
+        self.kopf = Link(t(titel), erste[1], farbe=GRUEN, rolle="kategorie")
+        v.addWidget(self.kopf)
+        for text, aktion, worte in aufgaben:
+            link = Link(t(text), aktion)
+            v.addWidget(link)
+            self.links.append((link, f"{titel} {text} {worte} {t(titel)} {t(text)}".lower()))
+        v.addStretch()
+        h.addLayout(v, 1)
+
+    def filtern(self, suche: str) -> bool:
+        treffer = False
+        for link, worte in self.links:
+            sichtbar = not suche or all(w in worte for w in suche.split())
+            link.setVisible(sichtbar)
+            treffer |= sichtbar
+        self.setVisible(treffer)
+        return treffer
+
+
+class Systemsteuerung(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("fenstra-seite")
+        self.setWindowTitle(t("Systemsteuerung"))
+        self.resize(960, 680)
+        aussen = QVBoxLayout(self)
+
+        kopf = QHBoxLayout()
+        titel = QLabel(t("Einstellungen des Computers anpassen"))
+        titel.setProperty("rolle", "titel")
+        kopf.addWidget(titel, 1)
+        self.suche = QLineEdit()
+        self.suche.setPlaceholderText(t("Systemsteuerung durchsuchen"))
+        self.suche.setClearButtonEnabled(True)
+        self.suche.setFixedWidth(260)
+        self.suche.textChanged.connect(self.filtern)
+        kopf.addWidget(self.suche)
+        aussen.addLayout(kopf)
+
+        flaeche = QWidget()
+        flaeche.setObjectName("fenstra-seite")
+        raster = QGridLayout(flaeche)
+        raster.setHorizontalSpacing(40)
+        self.kategorien = []
+        for i, (kat_titel, icon, aufgaben) in enumerate(KATEGORIEN):
+            k = Kategorie(kat_titel, icon, aufgaben)
+            self.kategorien.append(k)
+            raster.addWidget(k, i // 2, i % 2)
+        raster.setRowStretch(len(KATEGORIEN) // 2 + 1, 1)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setWidget(flaeche)
+        aussen.addWidget(scroll, 1)
+
+        self.leer = QLabel(t("Keine Treffer. Alle Einstellungen durchsuchen:"))
+        self.leer.setProperty("rolle", "hinweis")
+        self.leer.hide()
+        aussen.addWidget(self.leer)
+        aussen.addWidget(Link("Alle Einstellungen anzeigen", lambda: starte(["systemsettings"])))
+
+    def filtern(self, text: str) -> None:
+        suche = text.strip().lower()
+        treffer = [k.filtern(suche) for k in self.kategorien]
+        self.leer.setVisible(not any(treffer))
+
+
+def main() -> int:
+    a = app("Systemsteuerung", "fenstra-systemsteuerung", "preferences-system")
+    fenster = Systemsteuerung()
+    fenster.show()
+    return a.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

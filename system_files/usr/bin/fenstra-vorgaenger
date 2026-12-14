@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""„Vorgängerversionen wiederherstellen“ – wie unter Windows per Rechtsklick.
+
+Sucht in den automatischen Schnappschüssen (snapper, /var/home/.snapshots) ältere Stände
+einer Datei oder eines Ordners und stellt sie wieder her – als Kopie oder anstelle der
+aktuellen Version (die aktuelle Version wandert dann in den Papierkorb).
+
+  fenstra-vorgaenger DATEI_ODER_ORDNER
+"""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+HOME_ROOT = Path(os.environ.get("FENSTRA_HOME_ROOT", "/var/home"))
+SNAP_ROOT = Path(os.environ.get("FENSTRA_SNAP_ROOT", str(HOME_ROOT / ".snapshots")))
+TITEL = "Vorgängerversionen"
+
+
+def relativ(pfad: Path) -> Path | None:
+    """Pfad relativ zu /var/home (auch wenn über /home/… angegeben)."""
+    p = Path(os.path.abspath(pfad))
+    for basis in (HOME_ROOT, Path("/home")):
+        try:
+            return p.relative_to(basis)
+        except ValueError:
+            continue
+    return None
+
+
+def datum(info: Path) -> datetime | None:
+    try:
+        m = re.search(r"<date>([^<]+)</date>", info.read_text(encoding="utf-8"))
+    except OSError:
+        return None
+    if not m:
+        return None
+    return datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).astimezone()
+
+
+def kennung(p: Path) -> tuple:
+    """Merkmal, ob sich ein Stand unterscheidet (Größe und Änderungszeit, bei Ordnern Inhalt grob)."""
+    try:
+        st = p.stat()
+    except OSError:
+        return ()
+    if p.is_dir():
+        try:
+            return ("dir", tuple(sorted((e.name, int(e.stat().st_mtime)) for e in os.scandir(p))))
+        except OSError:
+            return ("dir",)
+    return ("file", st.st_size, int(st.st_mtime))
+
+
+def versionen(pfad: Path) -> list[dict]:
+    """Ältere, unterschiedliche Stände – neueste zuerst."""
+    rel = relativ(pfad)
+    if rel is None or not SNAP_ROOT.is_dir():
+        return []
+    gefunden = []
+    for snap in SNAP_ROOT.iterdir():
+        if not snap.name.isdigit():
+            continue
+        kandidat = snap / "snapshot" / rel
+        if not (kandidat.exists() or kandidat.is_symlink()):
+            continue
+        d = datum(snap / "info.xml")
+        if d:
+            gefunden.append({"nummer": int(snap.name), "datum": d, "pfad": kandidat})
+    gefunden.sort(key=lambda v: v["datum"], reverse=True)
+    ergebnis, zuletzt = [], kennung(pfad) if pfad.exists() else None
+    for v in gefunden:                       # nur Stände anzeigen, die sich unterscheiden
+        k = kennung(v["pfad"])
+        if k != zuletzt:
+            ergebnis.append(v)
+            zuletzt = k
+    return ergebnis
+
+
+def kopie_name(pfad: Path, wann: datetime) -> Path:
+    stempel = wann.strftime("%d.%m.%Y %H-%M")
+    if pfad.is_dir() or not pfad.suffix:
+        ziel = pfad.with_name(f"{pfad.name} (Version vom {stempel})")
+    else:
+        ziel = pfad.with_name(f"{pfad.stem} (Version vom {stempel}){pfad.suffix}")
+    n = 2
+    basis = ziel
+    while ziel.exists():
+        ziel = basis.with_name(f"{basis.stem} ({n}){basis.suffix}")
+        n += 1
+    return ziel
+
+
+def wiederherstellen(version: dict, pfad: Path, ersetzen: bool) -> Path:
+    quelle = version["pfad"]
+    if ersetzen:
+        if pfad.exists():
+            in_papierkorb(pfad)
+        ziel = pfad
+    else:
+        ziel = kopie_name(pfad, version["datum"])
+    if quelle.is_dir():
+        shutil.copytree(quelle, ziel, symlinks=True)
+    else:
+        shutil.copy2(quelle, ziel)
+    return ziel
+
+
+def in_papierkorb(pfad: Path) -> None:
+    for befehl in (["kioclient", "move", str(pfad), "trash:/"], ["gio", "trash", str(pfad)]):
+        if shutil.which(befehl[0]) and subprocess.run(befehl, capture_output=True).returncode == 0:
+            return
+    pfad.rename(pfad.with_name(pfad.name + ".alt"))    # Notlösung: umbenennen statt löschen
+
+
+def kd(*args: str) -> tuple[int, str]:
+    r = subprocess.run(["kdialog", "--title", TITEL, *args], capture_output=True, text=True)
+    return r.returncode, r.stdout.strip()
+
+
+def main(argv: list[str]) -> int:
+    if not argv:
+        print(__doc__)
+        return 2
+    pfad = Path(argv[0])
+    liste = versionen(pfad)
+    if not liste:
+        kd("--msgbox", f"Für „{pfad.name}“ gibt es keine Vorgängerversionen.\n\n"
+                       "Fenstra speichert automatisch stündlich ältere Stände Ihrer Dateien "
+                       "(bis zu 3 Monate zurück). Neue oder unveränderte Dateien haben noch keine.")
+        return 0
+    jetzt = datetime.now().astimezone()
+    eintraege = []
+    for i, v in enumerate(liste):
+        alter = jetzt - v["datum"]
+        if alter.days >= 1:
+            vor = f"vor {alter.days} Tag{'en' if alter.days > 1 else ''}"
+        else:
+            vor = f"vor {max(1, alter.seconds // 3600)} Std."
+        eintraege += [str(i), f"{v['datum']:%d.%m.%Y %H:%M}  ({vor})"]
+    code, wahl = kd("--menu", f"Ältere Versionen von „{pfad.name}“:", *eintraege)
+    if code != 0:
+        return 0
+    version = liste[int(wahl)]
+    code, _ = kd("--yesnocancel", f"Version vom {version['datum']:%d.%m.%Y %H:%M} wiederherstellen:\n\n"
+                                  "„Als Kopie“ legt die alte Version daneben ab (sicher).\n"
+                                  "„Ersetzen“ ersetzt die aktuelle Version – diese kommt in den Papierkorb.",
+                 "--yes-label", "Als Kopie", "--no-label", "Ersetzen", "--cancel-label", "Abbrechen")
+    if code not in (0, 1):
+        return 0
+    ziel = wiederherstellen(version, pfad, ersetzen=(code == 1))
+    subprocess.run(["notify-send", "-a", "Fenstra", "-i", "document-revert", "Wiederhergestellt", ziel.name],
+                   check=False)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

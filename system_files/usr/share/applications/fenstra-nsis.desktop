@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Windows-Installer erstellen (NSIS)
+Name[en]=Create Windows installer (NSIS)
+Comment=Aus einem NSIS-Skript (.nsi) eine Setup.exe für Windows bauen
+Exec=/usr/bin/fenstra-nsis %f
+Icon=package-x-generic
+Terminal=false
+MimeType=text/x-nsis;
+Categories=Development;
+Keywords=Installer;Setup;NSIS;Paket;Installation;exe;

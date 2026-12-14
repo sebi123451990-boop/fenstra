@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# „Inno Setup“: startet den Inno-Setup-Compiler (Windows-Programm, läuft über Wine).
+# Beim ersten Aufruf wird Inno Setup von der offiziellen Seite geladen und in einem
+# eigenen Sandkasten installiert.
+# shellcheck disable=SC1111
+set -euo pipefail
+
+TITEL="Inno Setup"
+DOWNLOAD_URL="https://jrsoftware.org/download.php/is.exe"
+DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
+PREFIX="$DATA/fenstra/prefixes/inno-setup"
+
+compiler() {
+    find "$PREFIX/drive_c" -iname 'Compil32.exe' -print -quit 2>/dev/null || true
+}
+
+exe=$(compiler)
+if [[ -z "$exe" ]]; then
+    kdialog --title "$TITEL" --yesno "Inno Setup ist noch nicht eingerichtet.
+
+Jetzt von jrsoftware.org herunterladen und installieren?
+(Bitte die Lizenzbedingungen des Herstellers beachten – vor allem
+bei kommerziellen Projekten.)" --yes-label "Installieren" --no-label "Abbrechen" || exit 0
+
+    tmp=$(mktemp -d)
+    if ! curl -fL --retry 3 -o "$tmp/is.exe" "$DOWNLOAD_URL"; then
+        kdialog --title "$TITEL" --error "Download fehlgeschlagen. Bitte Internetverbindung prüfen."
+        exit 1
+    fi
+    # Installer im festen Sandkasten „inno-setup“ ausführen (Rezept: inno-setup.toml)
+    fenstra-run --prefix inno-setup "$tmp/is.exe" || true
+    rm -rf "$tmp"
+    exe=$(compiler)
+    if [[ -z "$exe" ]]; then
+        kdialog --title "$TITEL" --error "Inno Setup wurde nicht gefunden – wurde die Installation abgebrochen?"
+        exit 1
+    fi
+fi
+
+# Mit .iss-Datei als Argument direkt öffnen
+exec fenstra-run --prefix inno-setup "$exe" "$@"

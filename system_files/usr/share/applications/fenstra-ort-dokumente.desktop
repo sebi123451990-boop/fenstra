@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Dokumente
+Name[en]=Documents
+Exec=/usr/bin/fenstra-ort dokumente
+Icon=folder-documents
+Terminal=false
+Categories=System;X-Fenstra-Orte;
+Keywords=Ordner;Eigene Dateien;

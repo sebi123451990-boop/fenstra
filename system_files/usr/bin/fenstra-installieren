@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# „Fenstra installieren“ – läuft im Live-System vom USB-Stick.
+# Prüft vorab auf Windows und BitLocker, erklärt die richtige Auswahl
+# und startet dann das (immer interaktive) Installationsprogramm.
+# shellcheck disable=SC1111
+set -euo pipefail
+
+TITEL="Fenstra installieren"
+INSTALLER_EXEC=/usr/share/fenstra/installer-exec   # vom ISO-Bau hinterlegt
+
+windows=0
+bitlocker=0
+while read -r fstype; do
+    case "$fstype" in
+        ntfs)      windows=1 ;;
+        BitLocker) windows=1; bitlocker=1 ;;
+    esac
+done < <(lsblk -rno FSTYPE 2>/dev/null)
+
+# 1. Datensicherung
+kdialog --title "$TITEL" --warningcontinuecancel \
+"Bevor es losgeht: Wichtige Daten sichern!
+
+Beim Einrichten werden Festplatten verändert. Auch wenn Windows erhalten bleibt,
+sollten Dokumente, Fotos und andere wichtige Dateien vorher auf einem
+externen Laufwerk oder in der Cloud gesichert sein." \
+    --continue-label "Daten sind gesichert" || exit 0
+
+# 2. BitLocker
+if [[ $bitlocker -eq 1 ]]; then
+    kdialog --title "$TITEL" --warningcontinuecancel \
+"Windows ist mit BitLocker verschlüsselt.
+
+Eine verschlüsselte Windows-Partition kann das Installationsprogramm nicht
+verkleinern. Für eine Installation neben Windows:
+
+  1. Diesen Rechner neu starten und Windows öffnen.
+  2. Den BitLocker-Wiederherstellungsschlüssel sichern
+     (Einstellungen → Datenschutz und Sicherheit → Geräteverschlüsselung,
+     oder unter aka.ms/myrecoverykey im Microsoft-Konto).
+  3. In der Datenträgerverwaltung (Rechtsklick auf Start) Laufwerk C:
+     mit „Volume verkleinern“ um mindestens 64 GB verkleinern.
+  4. Dann erneut vom USB-Stick starten.
+
+Wenn bereits freier Platz vorhanden ist, kann es direkt weitergehen." \
+        --continue-label "Weiter" || exit 0
+fi
+
+# 3. Hinweise zur richtigen Auswahl
+if [[ $windows -eq 1 ]]; then
+    kdialog --title "$TITEL" --msgbox \
+"Auf diesem Computer wurde Windows gefunden.
+
+So bleibt Windows erhalten:
+
+  • Im Schritt „Installationsmethode“ die Option zum Teilen der Festplatte
+    mit dem anderen Betriebssystem wählen
+    (englisch: „Share disk with other operating system“).
+  • Ist zu wenig freier Platz vorhanden, „Speicherplatz freigeben“
+    („Reclaim space“) anhaken und die Windows-Partition verkleinern
+    (Fenstra braucht mindestens 64 GB, besser 128 GB).
+  • NICHT die gesamte Festplatte verwenden („Use entire disk“) –
+    das löscht Windows!
+
+Windows muss vollständig heruntergefahren sein. War der „Schnellstart“
+aktiv, bitte zuerst Windows starten und über
+Start → Ein/Aus mit gedrückter Umschalttaste → Herunterfahren beenden.
+
+Nach der Installation erscheint beim Einschalten ein Auswahlmenü:
+„Fenstra“ oder „Windows“."
+fi
+
+# 4. Installationsprogramm starten
+cmd=""
+if [[ -s "$INSTALLER_EXEC" ]]; then
+    cmd=$(head -n1 "$INSTALLER_EXEC")
+fi
+if [[ -z "$cmd" ]]; then
+    for c in liveinst /usr/libexec/anaconda/webui-desktop anaconda; do
+        if command -v "$c" >/dev/null 2>&1; then cmd=$c; break; fi
+    done
+fi
+if [[ -z "$cmd" ]]; then
+    kdialog --title "$TITEL" --error "Das Installationsprogramm wurde nicht gefunden."
+    exit 1
+fi
+# Desktop-Platzhalter (%f, %U …) aus dem Exec-Eintrag entfernen
+cmd=$(printf '%s' "$cmd" | sed 's/ %[fFuUdDnNickvm]//g')
+# Absichtlich ungequotet: Exec-Zeile kann Programm + Argumente enthalten
+# shellcheck disable=SC2086
+exec $cmd

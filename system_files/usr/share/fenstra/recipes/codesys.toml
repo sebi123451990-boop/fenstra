@@ -1,0 +1,6 @@
+id = "codesys"
+name = "CODESYS"
+match = ["codesys*.exe"]
+runtime = "vm"
+status = "vm"
+notes = "CODESYS-Gateway und Lizenzierung (CodeMeter) benötigen Windows-Dienste. Empfohlen ist die Installation in der Windows-VM."

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Windows-VM einrichten
+Name[en]=Set up Windows VM
+Comment=Windows 11 automatisch in einer virtuellen Maschine installieren (für TIA Portal und Co.)
+Comment[en]=Install Windows 11 automatically in a virtual machine
+Exec=/usr/bin/fenstra-vm-einrichten
+Icon=computer
+Terminal=false
+Categories=System;Emulator;
+Keywords=Windows;VM;Virtuelle Maschine;TIA;Engineering;

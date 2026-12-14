@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Fenstra-Updates (als root, über pkexec aus „Updates“).
+#   update suchen      neue Systemversion laden; wird beim nächsten Neustart aktiv
+#   update programme   alle Programme (Flatpaks) aktualisieren
+#   update zurueck     beim nächsten Start die vorherige Systemversion verwenden
+set -euo pipefail
+if [[ $EUID -ne 0 && -z "${FENSTRA_TEST:-}" ]]; then echo "Fehler: bitte als Administrator ausführen" >&2; exit 1; fi
+
+case "${1:-}" in
+    suchen)
+        if command -v bootc >/dev/null; then bootc upgrade; else rpm-ostree upgrade; fi ;;
+    programme)
+        flatpak update --system --noninteractive -y ;;
+    zurueck)
+        if command -v bootc >/dev/null; then bootc rollback; else rpm-ostree rollback; fi ;;
+    *)
+        echo "Aufruf: update suchen|programme|zurueck" >&2; exit 2 ;;
+esac

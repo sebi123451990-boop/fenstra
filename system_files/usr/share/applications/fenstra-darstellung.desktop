@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Taskleiste und Startmenü
+Name[en]=Taskbar and start menu
+Comment=Helle oder dunkle Taskleiste, Startmenü im Windows-7-Stil
+Comment[en]=Light or dark taskbar, Windows 7 style start menu
+Exec=/usr/bin/fenstra-darstellung
+Icon=preferences-desktop-theme
+Terminal=false
+Categories=Settings;DesktopSettings;
+Keywords=Taskleiste;Startmenü;Hell;Dunkel;Windows 7;Design;

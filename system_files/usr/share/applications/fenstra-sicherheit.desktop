@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Sicherheitscenter
+Name[en]=Security Center
+Comment=Firewall, Updates, Sicherung und mehr auf einen Blick
+Comment[en]=Firewall, updates, backup and more at a glance
+Exec=/usr/bin/fenstra-sicherheit
+Icon=security-high
+Terminal=false
+Categories=Settings;Security;
+Keywords=Windows-Sicherheit;Defender;Firewall;Schutz;Security;

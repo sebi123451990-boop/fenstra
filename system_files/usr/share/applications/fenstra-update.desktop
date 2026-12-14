@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Updates
+Name[en]=Updates
+Comment=Fenstra aktualisieren – wie Windows Update
+Exec=/usr/bin/fenstra-update
+Icon=system-software-update
+Terminal=false
+Categories=System;Settings;
+Keywords=Windows Update;Aktualisierung;Update;

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Windows-Programme verwalten
+Name[en]=Manage Windows programs
+Comment=Windows-Programme starten, ändern oder deinstallieren
+Exec=/usr/bin/fenstra-programme
+Icon=wine
+Terminal=false
+Categories=System;
+Keywords=Programme und Features;Deinstallieren;Wine;exe;

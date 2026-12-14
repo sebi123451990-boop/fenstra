@@ -1,0 +1,288 @@
+#!/usr/bin/env python3
+"""Daten von Windows übernehmen (Umzugsassistent).
+
+Liest ein Windows-Benutzerkonto (vom Laufwerk „Windows (C:)“ oder aus einem gewählten
+Ordner, z. B. einer Sicherung) und kopiert – ohne an Windows etwas zu ändern:
+  Dokumente, Bilder, Musik, Videos, Desktop, Downloads, OneDrive  → jeweils „Von Windows“
+  Lesezeichen aus Chrome, Edge und Firefox → eine HTML-Datei zum Import in Firefox
+  Thunderbird-Profil → Ordner zum Import in Thunderbird
+"""
+from __future__ import annotations
+
+import html
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+WIN_C = Path(os.environ.get("FENSTRA_WIN_MOUNT", "/run/fenstra/laufwerk-c"))
+AUSNAHMEN = {"public", "default", "default user", "all users", "defaultuser0", "öffentlich", "wdagutilityaccount"}
+UNTERORDNER = "Von Windows"
+
+# Schlüssel: (Anzeigename, Windows-Ordner, XDG-Zielordner, Ersatzname)
+KATEGORIEN = {
+    "dokumente": ("Dokumente", "Documents", "DOCUMENTS", "Dokumente"),
+    "bilder": ("Bilder", "Pictures", "PICTURES", "Bilder"),
+    "musik": ("Musik", "Music", "MUSIC", "Musik"),
+    "videos": ("Videos", "Videos", "VIDEOS", "Videos"),
+    "desktop": ("Desktop (Windows)", "Desktop", "DOCUMENTS", "Dokumente"),
+    "downloads": ("Downloads", "Downloads", "DOWNLOAD", "Downloads"),
+    "onedrive": ("OneDrive (lokal gespeicherte Dateien)", "OneDrive", "DOCUMENTS", "Dokumente"),
+}
+BROWSER = {
+    "Chrome": "AppData/Local/Google/Chrome/User Data/Default/Bookmarks",
+    "Edge": "AppData/Local/Microsoft/Edge/User Data/Default/Bookmarks",
+}
+FIREFOX_PROFILE = "AppData/Roaming/Mozilla/Firefox/Profiles"
+THUNDERBIRD = "AppData/Roaming/Thunderbird"
+
+
+# --------------------------------------------------------------------------- #
+# Logik (ohne Oberfläche, getestet)
+# --------------------------------------------------------------------------- #
+
+def benutzer_ordner(quelle: Path) -> list[Path]:
+    """Windows-Benutzer in QUELLE finden (Laufwerk, Users-Ordner oder ein Benutzerordner)."""
+    if (quelle / "Documents").is_dir() or (quelle / "NTUSER.DAT").exists():
+        return [quelle]
+    users = quelle / "Users" if (quelle / "Users").is_dir() else quelle
+    if not users.is_dir():
+        return []
+    return sorted(p for p in users.iterdir()
+                  if p.is_dir() and not p.is_symlink() and p.name.lower() not in AUSNAHMEN
+                  and ((p / "Documents").is_dir() or (p / "NTUSER.DAT").exists()))
+
+
+def groesse(pfad: Path) -> int:
+    summe = 0
+    for wurzel, ordner, dateien in os.walk(pfad, followlinks=False):
+        for d in dateien:
+            try:
+                p = Path(wurzel) / d
+                if not p.is_symlink():
+                    summe += p.stat().st_size
+            except OSError:
+                pass
+    return summe
+
+
+def lesbar(n: int) -> str:
+    for einheit in ("Byte", "KB", "MB", "GB", "TB"):
+        if n < 1024 or einheit == "TB":
+            return f"{n:.0f} {einheit}" if einheit == "Byte" else f"{n:.1f} {einheit}".replace(".", ",")
+        n /= 1024
+    return ""
+
+
+def kopieren(quelle: Path, ziel: Path) -> tuple[int, list[str]]:
+    """Kopiert rekursiv; überspringt Verknüpfungen/Junctions und nicht lesbare Dateien."""
+    anzahl, fehler = 0, []
+    for wurzel, ordner, dateien in os.walk(quelle, followlinks=False):
+        rel = Path(wurzel).relative_to(quelle)
+        ordner[:] = [o for o in ordner if not (Path(wurzel) / o).is_symlink()]
+        (ziel / rel).mkdir(parents=True, exist_ok=True)
+        for d in dateien:
+            q = Path(wurzel) / d
+            if q.is_symlink() or d.lower() in ("desktop.ini", "thumbs.db"):
+                continue
+            try:
+                shutil.copy2(q, ziel / rel / d)
+                anzahl += 1
+            except OSError as e:
+                fehler.append(f"{q}: {e.strerror}")
+    return anzahl, fehler
+
+
+def chromium_lesezeichen(datei: Path) -> list:
+    """Bookmarks-Datei von Chrome/Edge → Baum aus (name, url) und (name, [kinder])."""
+    def knoten(n):
+        if n.get("type") == "url":
+            return (n.get("name", ""), n.get("url", ""))
+        return (n.get("name", ""), [knoten(k) for k in n.get("children", [])])
+    daten = json.loads(datei.read_text(encoding="utf-8"))
+    return [knoten(r) for r in daten.get("roots", {}).values() if isinstance(r, dict) and r.get("children")]
+
+
+def firefox_lesezeichen(places: Path) -> list:
+    """places.sqlite (Kopie) → Baum wie oben."""
+    with tempfile.TemporaryDirectory() as tmp:
+        kopie = Path(tmp) / "places.sqlite"
+        shutil.copy2(places, kopie)
+        db = sqlite3.connect(kopie)
+        try:
+            zeilen = db.execute(
+                "SELECT b.id, b.parent, b.type, b.title, p.url, b.guid FROM moz_bookmarks b "
+                "LEFT JOIN moz_places p ON b.fk = p.id ORDER BY b.parent, b.position").fetchall()
+        finally:
+            db.close()
+    kinder: dict[int, list] = {}
+    for z in zeilen:
+        kinder.setdefault(z[1], []).append(z)
+
+    def baum(z):
+        bid, _parent, typ, titel, url, _guid = z
+        if typ == 1:
+            return (titel or url or "", url or "")
+        return (titel or "", [baum(k) for k in kinder.get(bid, []) if k[2] in (1, 2)])
+    namen = {"toolbar_____": "Lesezeichen-Symbolleiste", "menu________": "Lesezeichen-Menü",
+             "unfiled_____": "Weitere Lesezeichen"}
+    wurzeln = []
+    for z in zeilen:
+        if z[5] in namen:
+            name, inhalt = baum(z)
+            if inhalt:
+                wurzeln.append((namen[z[5]], inhalt))
+    return wurzeln
+
+
+def html_export(sammlung: dict[str, list]) -> str:
+    """Netscape-Lesezeichenformat – importierbar in Firefox, Chrome und andere Browser."""
+    zeilen = ['<!DOCTYPE NETSCAPE-Bookmark-file-1>',
+              '<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">',
+              '<TITLE>Lesezeichen von Windows</TITLE>', '<H1>Lesezeichen von Windows</H1>', '<DL><p>']
+
+    def schreibe(eintraege, tiefe):
+        einzug = "    " * tiefe
+        for name, inhalt in eintraege:
+            if isinstance(inhalt, list):
+                zeilen.append(f"{einzug}<DT><H3>{html.escape(name)}</H3>")
+                zeilen.append(f"{einzug}<DL><p>")
+                schreibe(inhalt, tiefe + 1)
+                zeilen.append(f"{einzug}</DL><p>")
+            elif inhalt.startswith(("http://", "https://", "ftp://")):
+                zeilen.append(f'{einzug}<DT><A HREF="{html.escape(inhalt, quote=True)}">{html.escape(name)}</A>')
+    schreibe([(browser, eintraege) for browser, eintraege in sammlung.items()], 1)
+    zeilen.append("</DL><p>")
+    return "\n".join(zeilen) + "\n"
+
+
+def lesezeichen_finden(benutzer: Path) -> dict[str, list]:
+    sammlung: dict[str, list] = {}
+    for name, rel in BROWSER.items():
+        if (benutzer / rel).is_file():
+            try:
+                sammlung[name] = chromium_lesezeichen(benutzer / rel)
+            except (OSError, json.JSONDecodeError):
+                pass
+    profile = benutzer / FIREFOX_PROFILE
+    if profile.is_dir():
+        for places in sorted(profile.glob("*/places.sqlite")):
+            try:
+                eintraege = firefox_lesezeichen(places)
+            except (OSError, sqlite3.Error):
+                continue
+            if eintraege:
+                sammlung["Firefox" if "Firefox" not in sammlung else f"Firefox ({places.parent.name})"] = eintraege
+    return sammlung
+
+
+def user_dir(name: str, fallback: str) -> Path:
+    try:
+        out = subprocess.run(["xdg-user-dir", name], capture_output=True, text=True, timeout=5).stdout.strip()
+        if out and Path(out) != Path.home():
+            return Path(out)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return Path.home() / fallback
+
+
+def ziel_fuer(schluessel: str) -> Path:
+    anzeige, quelle, xdg, ersatz = KATEGORIEN[schluessel]
+    basis = user_dir(xdg, ersatz) / UNTERORDNER
+    return basis / quelle if schluessel in ("desktop", "onedrive") else basis
+
+
+# --------------------------------------------------------------------------- #
+# Oberfläche (kdialog)
+# --------------------------------------------------------------------------- #
+
+TITEL = "Daten von Windows übernehmen"
+
+
+def kd(*args: str) -> tuple[int, str]:
+    r = subprocess.run(["kdialog", "--title", TITEL, *args], capture_output=True, text=True)
+    return r.returncode, r.stdout.strip()
+
+
+def main() -> int:
+    kd("--msgbox", "Dieser Assistent kopiert Ihre persönlichen Dateien und Lesezeichen von Windows "
+                   "nach Fenstra.\n\nAn Windows wird dabei nichts verändert.")
+    quelle = WIN_C
+    if not (WIN_C / "Users").is_dir():
+        code, auswahl = kd("--getexistingdirectory", str(Path.home()),
+                           "Windows wurde nicht automatisch gefunden.\nBitte das Windows-Laufwerk, den Ordner "
+                           "„Users“/„Benutzer“ oder eine Sicherung des Benutzerordners wählen.")
+        if code != 0 or not auswahl:
+            return 0
+        quelle = Path(auswahl)
+    konten = benutzer_ordner(quelle)
+    if not konten:
+        kd("--sorry", f"In „{quelle}“ wurde kein Windows-Benutzerkonto gefunden.")
+        return 1
+    benutzer = konten[0]
+    if len(konten) > 1:
+        code, name = kd("--combobox", "Von welchem Windows-Benutzer sollen die Daten übernommen werden?",
+                        *[k.name for k in konten])
+        if code != 0:
+            return 0
+        benutzer = next(k for k in konten if k.name == name)
+
+    optionen = []
+    for s, (anzeige, ordner, _xdg, _e) in KATEGORIEN.items():
+        if (benutzer / ordner).is_dir() and not (benutzer / ordner).is_symlink():
+            optionen += [s, f"{anzeige}  ({lesbar(groesse(benutzer / ordner))})", "off" if s == "onedrive" else "on"]
+    lesezeichen = lesezeichen_finden(benutzer)
+    if lesezeichen:
+        optionen += ["lesezeichen", f"Lesezeichen ({', '.join(lesezeichen)})", "on"]
+    if (benutzer / THUNDERBIRD).is_dir():
+        optionen += ["thunderbird", "E-Mails und Adressbuch aus Thunderbird", "on"]
+    if not optionen:
+        kd("--sorry", "Für dieses Konto wurde nichts zum Übernehmen gefunden.")
+        return 1
+    code, gewaehlt = kd("--separate-output", "--checklist",
+                        f"Was soll von „{benutzer.name}“ übernommen werden?\n"
+                        f"Alles landet jeweils im Unterordner „{UNTERORDNER}“.", *optionen)
+    if code != 0:
+        return 0
+    auswahl = [g for g in gewaehlt.splitlines() if g]
+
+    bedarf = sum(groesse(benutzer / KATEGORIEN[s][1]) for s in auswahl if s in KATEGORIEN)
+    frei = shutil.disk_usage(Path.home()).free
+    if bedarf > frei * 0.95:
+        kd("--error", f"Nicht genug Speicherplatz: benötigt {lesbar(bedarf)}, frei {lesbar(frei)}.")
+        return 1
+
+    subprocess.Popen(["kdialog", "--title", TITEL, "--passivepopup",
+                      f"Kopiere {lesbar(bedarf)} … das kann eine Weile dauern.", "15"])
+    bericht, alle_fehler = [], []
+    for s in auswahl:
+        if s in KATEGORIEN:
+            ziel = ziel_fuer(s)
+            anzahl, fehler = kopieren(benutzer / KATEGORIEN[s][1], ziel)
+            bericht.append(f"• {KATEGORIEN[s][0]}: {anzahl} Dateien → {ziel}")
+            alle_fehler += fehler
+    if "lesezeichen" in auswahl:
+        ziel = user_dir("DOCUMENTS", "Dokumente") / UNTERORDNER / "Lesezeichen von Windows.html"
+        ziel.parent.mkdir(parents=True, exist_ok=True)
+        ziel.write_text(html_export(lesezeichen), encoding="utf-8")
+        bericht.append(f"• Lesezeichen → {ziel}\n   In Firefox: Lesezeichen verwalten (Strg+Umschalt+O) → "
+                       "Importieren und Sichern → HTML importieren")
+    if "thunderbird" in auswahl:
+        ziel = user_dir("DOCUMENTS", "Dokumente") / UNTERORDNER / "Thunderbird"
+        anzahl, fehler = kopieren(benutzer / THUNDERBIRD, ziel)
+        alle_fehler += fehler
+        bericht.append(f"• Thunderbird → {ziel}\n   In Thunderbird: Extras → Importieren → "
+                       "„Thunderbird-Profil“ und diesen Ordner wählen")
+    text = "Fertig!\n\n" + "\n".join(bericht)
+    if alle_fehler:
+        text += f"\n\n{len(alle_fehler)} Dateien konnten nicht gelesen werden (z. B. gesperrt)."
+    kd("--msgbox", text)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

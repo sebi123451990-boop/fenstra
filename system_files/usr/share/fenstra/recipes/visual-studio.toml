@@ -1,0 +1,6 @@
+id = "visual-studio"
+name = "Microsoft Visual Studio"
+match = ["vs_community*.exe", "vs_professional*.exe", "vs_enterprise*.exe", "vs_buildtools*.exe", "visualstudiosetup*.exe", "visualstudio*.exe"]
+runtime = "vm"
+status = "vm"
+notes = "Visual Studio gibt es nicht für Linux und es lässt sich auch unter Wine nicht installieren. Im Paket „Entwickler-Tools“ sind Visual Studio Code (von Microsoft) und JetBrains Rider (C#/.NET, ähnlich Visual Studio; für private Nutzung kostenlos) enthalten, dazu das .NET SDK 10. Wer das komplette Visual Studio braucht (z. B. WinForms/WPF-Designer), installiert es in der Windows-VM."

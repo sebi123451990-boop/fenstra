@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Setzt den nächsten Start (nur einmal) auf Windows. Danach startet wieder Fenstra.
+# Wird über pkexec aus „Windows starten“ aufgerufen.
+# shellcheck disable=SC1111
+set -euo pipefail
+# shellcheck source=dualboot-lib.sh
+source "${FENSTRA_LIB:-/usr/libexec/fenstra/dualboot-lib.sh}"
+
+if [[ $EUID -ne 0 && -z "${FENSTRA_TEST:-}" ]]; then
+    echo "Fehler: bitte als Administrator ausführen" >&2
+    exit 1
+fi
+
+eintrag=$(efi_eintrag_fuer "$WIN_EFI" || true)
+if [[ -z "$eintrag" ]]; then
+    echo "Kein Windows-Starteintrag gefunden." >&2
+    exit 3
+fi
+efibootmgr -q -n "$eintrag"
+echo "Nächster Start: Windows (Eintrag Boot$eintrag)"

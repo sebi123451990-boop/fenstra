@@ -1,0 +1,17 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [{ "Name": "Fenstra" }],
+        "Category": "Application Launchers",
+        "Description": "Zweispaltiges Startmenü im Stil von Windows 7",
+        "Description[en]": "Two-column start menu in the style of Windows 7",
+        "Icon": "fenstra-start",
+        "Id": "org.fenstra.startmenue",
+        "License": "GPL-2.0-or-later",
+        "Name": "Fenstra Startmenü (Windows 7)",
+        "Name[en]": "Fenstra start menu (Windows 7)",
+        "Version": "1.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "X-Plasma-Provides": ["org.kde.plasma.launchermenu"]
+}

@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""Sicherheitscenter – wie „Windows-Sicherheit“: alles Wichtige auf einen Blick, mit Ampel."""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "share/fenstra/python"))
+sys.path.insert(0, "/usr/share/fenstra/python")
+
+from fenstra_i18n import t  # noqa: E402
+
+GUT, WARNUNG, PROBLEM, UNBEKANNT = "gut", "warnung", "problem", "unbekannt"
+
+
+def ausfuehren(befehl: list[str], timeout: int = 15) -> tuple[int, str]:
+    if shutil.which(befehl[0]) is None:
+        return 127, ""
+    try:
+        r = subprocess.run(befehl, capture_output=True, text=True, timeout=timeout)
+        return r.returncode, (r.stdout + r.stderr).strip()
+    except (OSError, subprocess.SubprocessError):
+        return 1, ""
+
+
+# Jede Prüfung: (Titel, Zustand, Text, Knopf, Befehl)
+def pruefe_firewall(run=ausfuehren):
+    code, aus = run(["systemctl", "is-active", "firewalld"])
+    if aus.strip() == "active":
+        return (t("Firewall"), GUT, t("Die Firewall ist eingeschaltet."), "", [])
+    return (t("Firewall"), PROBLEM, t("Die Firewall ist ausgeschaltet."), t("Einschalten"),
+            ["pkexec", "systemctl", "enable", "--now", "firewalld"])
+
+
+def pruefe_updates(run=ausfuehren):
+    code, aus = run(["rpm-ostree", "status", "--json"], timeout=60)
+    if code != 0:
+        return (t("Updates"), UNBEKANNT, t("Der Update-Stand konnte nicht ermittelt werden."), t("Updates öffnen"),
+                ["fenstra-update"])
+    try:
+        deps = json.loads(aus).get("deployments", [])
+    except json.JSONDecodeError:
+        deps = []
+    gestartet = next((i for i, d in enumerate(deps) if d.get("booted")), 0)
+    if gestartet > 0:
+        return (t("Updates"), WARNUNG, t("Ein Update ist bereit und wird beim nächsten Neustart installiert."),
+                t("Jetzt neu starten"), ["systemctl", "reboot"])
+    return (t("Updates"), GUT, t("Fenstra ist auf dem neuesten Stand."), t("Updates öffnen"), ["fenstra-update"])
+
+
+def pruefe_secure_boot(run=ausfuehren):
+    code, aus = run(["mokutil", "--sb-state"])
+    if "enabled" in aus.lower():
+        return (t("Sicherer Start (Secure Boot)"), GUT, t("Secure Boot ist aktiv."), "", [])
+    if "disabled" in aus.lower():
+        return (t("Sicherer Start (Secure Boot)"), WARNUNG,
+                t("Secure Boot ist ausgeschaltet. Es kann im BIOS/UEFI eingeschaltet werden."), "", [])
+    return (t("Sicherer Start (Secure Boot)"), UNBEKANNT, t("Nicht ermittelbar."), "", [])
+
+
+def pruefe_sicherung(run=ausfuehren, jetzt: datetime | None = None):
+    code, aus = run(["flatpak", "run", "--command=gsettings", "org.gnome.DejaDup",
+                     "get", "org.gnome.DejaDup", "last-backup"], timeout=20)
+    titel, knopf, befehl = t("Datensicherung"), t("Sicherung öffnen"), ["flatpak", "run", "org.gnome.DejaDup"]
+    if code != 0:
+        return (titel, UNBEKANNT, t("„Sichern und Wiederherstellen“ ist nicht installiert."), "", [])
+    wert = aus.strip().strip("'\"")
+    if not wert:
+        return (titel, WARNUNG, t("Es wurde noch keine Sicherung erstellt."), t("Sicherung einrichten"), befehl)
+    try:
+        zuletzt = datetime.fromisoformat(wert.replace("Z", "+00:00"))
+    except ValueError:
+        return (titel, UNBEKANNT, t("Der Stand der Sicherung ist unbekannt."), knopf, befehl)
+    if zuletzt.tzinfo is None:
+        zuletzt = zuletzt.replace(tzinfo=timezone.utc)
+    tage = ((jetzt or datetime.now(timezone.utc)) - zuletzt).days
+    if tage > 14:
+        return (titel, WARNUNG, t("Die letzte Sicherung ist {n} Tage alt.").format(n=tage), knopf, befehl)
+    return (titel, GUT, t("Letzte Sicherung vor {n} Tagen.").format(n=tage) if tage > 1
+            else t("Die Sicherung ist aktuell."), knopf, befehl)
+
+
+def pruefe_vorgaenger(pfad: Path = Path("/etc/snapper/configs/home")):
+    if pfad.exists():
+        return (t("Vorgängerversionen"), GUT, t("Ältere Stände Ihrer Dateien werden stündlich gespeichert."), "", [])
+    return (t("Vorgängerversionen"), WARNUNG,
+            t("Nicht aktiv (benötigt das Dateisystem Btrfs). Bitte regelmäßig sichern."), "", [])
+
+
+def pruefe_verschluesselung(run=ausfuehren):
+    code, aus = run(["lsblk", "-rno", "TYPE"])
+    if "crypt" in aus.split():
+        return (t("Festplattenverschlüsselung"), GUT, t("Die Festplatte ist verschlüsselt."), "", [])
+    return (t("Festplattenverschlüsselung"), WARNUNG,
+            t("Die Festplatte ist nicht verschlüsselt – bei Laptops empfohlen (nur bei einer Neuinstallation wählbar)."),
+            "", [])
+
+
+PRUEFUNGEN: list[Callable] = [pruefe_firewall, pruefe_updates, pruefe_secure_boot, pruefe_sicherung,
+                              pruefe_vorgaenger, pruefe_verschluesselung]
+
+SYMBOL = {GUT: "security-high", WARNUNG: "security-medium", PROBLEM: "security-low", UNBEKANNT: "dialog-question"}
+
+
+def gesamt(ergebnisse) -> str:
+    zustaende = [e[1] for e in ergebnisse]
+    if PROBLEM in zustaende:
+        return PROBLEM
+    return WARNUNG if WARNUNG in zustaende else GUT
+
+
+def fenster(pruefungen=None):
+    from PyQt6.QtCore import QProcess
+    from PyQt6.QtGui import QIcon
+    from PyQt6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+
+    class Sicherheit(QWidget):
+        def __init__(self):
+            super().__init__()
+            self.pruefungen = pruefungen or PRUEFUNGEN
+            self.setObjectName("fenstra-seite")
+            self.setWindowTitle(t("Sicherheitscenter"))
+            self.resize(720, 520)
+            self.v = QVBoxLayout(self)
+            kopf = QHBoxLayout()
+            self.bild = QLabel()
+            kopf.addWidget(self.bild)
+            self.titel = QLabel()
+            self.titel.setProperty("rolle", "titel")
+            kopf.addWidget(self.titel, 1)
+            neu = QPushButton(QIcon.fromTheme("view-refresh"), t("Erneut prüfen"))
+            neu.clicked.connect(self.pruefen)
+            kopf.addWidget(neu)
+            self.v.addLayout(kopf)
+            self.raster = QGridLayout()
+            self.raster.setColumnStretch(1, 1)
+            self.v.addLayout(self.raster)
+            self.v.addStretch()
+            self.pruefen()
+
+        def pruefen(self):
+            while self.raster.count():
+                w = self.raster.takeAt(0).widget()
+                if w:
+                    w.deleteLater()
+            self.ergebnisse = [p() for p in self.pruefungen]
+            for zeile, (titel, zustand, text, knopf, befehl) in enumerate(self.ergebnisse):
+                ampel = QLabel()
+                ampel.setPixmap(QIcon.fromTheme(SYMBOL[zustand]).pixmap(32, 32))
+                self.raster.addWidget(ampel, zeile, 0)
+                beschreibung = QLabel(f"<b>{titel}</b><br>{text}")
+                beschreibung.setWordWrap(True)
+                self.raster.addWidget(beschreibung, zeile, 1)
+                if knopf and befehl:
+                    k = QPushButton(knopf)
+                    k.clicked.connect(lambda _=False, b=befehl: QProcess.startDetached(b[0], b[1:]))
+                    self.raster.addWidget(k, zeile, 2)
+            g = gesamt(self.ergebnisse)
+            self.bild.setPixmap(QIcon.fromTheme(SYMBOL[g]).pixmap(64, 64))
+            self.titel.setText({GUT: t("Ihr Computer ist geschützt."),
+                                WARNUNG: t("Einige Punkte verdienen Ihre Aufmerksamkeit."),
+                                PROBLEM: t("Ihr Computer ist gefährdet – bitte handeln.")}[g])
+
+    return Sicherheit
+
+
+def main() -> int:
+    from fenstra_qt import app
+    a = app(t("Sicherheitscenter"), "fenstra-sicherheit", "security-high")
+    f = fenster()()
+    f.show()
+    return a.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

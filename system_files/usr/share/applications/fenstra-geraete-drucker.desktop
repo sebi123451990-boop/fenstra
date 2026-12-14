@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Geräte und Drucker
+Name[en]=Devices and Printers
+Comment=Drucker hinzufügen und verwalten
+Exec=systemsettings kcm_printer_manager
+Icon=printer
+Terminal=false
+Categories=Settings;HardwareSettings;
+Keywords=Drucker;Printer;Scanner;Geräte;Devices;

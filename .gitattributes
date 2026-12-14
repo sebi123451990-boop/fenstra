@@ -1,0 +1,7 @@
+# Alle Textdateien mit Linux-Zeilenenden – auch wenn das Projekt unter Windows hochgeladen wird
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.oga binary
+*.ttf binary
+*.otf binary

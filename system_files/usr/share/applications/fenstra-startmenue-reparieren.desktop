@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Startmenü reparieren
+Name[en]=Repair boot menu
+Comment=Fenstra wieder zuerst starten lassen (z. B. nach einem Windows-Update)
+Exec=/usr/bin/fenstra-startmenue-reparieren
+Icon=system-run
+Terminal=false
+Categories=Settings;System;
+Keywords=Boot;GRUB;Dual-Boot;Windows;Bootloader;Reparatur;

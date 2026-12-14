@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Erste Schritte – kurze Tour für Umsteiger von Windows (6 Seiten)."""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "share/fenstra/python"))
+sys.path.insert(0, "/usr/share/fenstra/python")
+
+from PyQt6.QtCore import Qt  # noqa: E402
+from PyQt6.QtGui import QIcon  # noqa: E402
+from PyQt6.QtWidgets import (QHBoxLayout, QLabel, QPushButton, QStackedWidget,  # noqa: E402
+                             QVBoxLayout, QWidget)
+
+from fenstra_i18n import t  # noqa: E402
+from fenstra_qt import app, starte  # noqa: E402
+
+# (Titel, Symbol, Text, [(Knopf, Befehl)])
+SEITEN = [
+    ("Willkommen bei Fenstra", "fenstra-start",
+     "Fenstra funktioniert so, wie Sie es von Windows kennen – nur kostenlos und ohne "
+     "Werbung. Diese kurze Tour zeigt Ihnen in fünf Schritten das Wichtigste.", []),
+    ("Das Startmenü", "fenstra-start",
+     "Unten links ist der Start-Knopf – oder drücken Sie einfach die Windows-Taste. "
+     "Tippen Sie sofort los, um Programme, Einstellungen und Dateien zu finden.<br><br>"
+     "Unten rechts: Lautstärke, Netzwerk, Uhr. Ganz rechts in der Ecke: Desktop anzeigen.", []),
+    ("Dateien und Laufwerke", "computer",
+     "Der <b>Explorer</b> (Windows-Taste + E) zeigt Ihre Dateien. Unter <b>Dieser PC</b> finden Sie "
+     "alle Laufwerke – auch <b>Windows (C:)</b>, falls Windows noch auf dem Computer ist "
+     "(dort nur lesend), USB-Sticks und Netzlaufwerke.",
+     [("Dieser PC öffnen", ["fenstra-dieser-pc"]), ("Netzlaufwerk verbinden", ["fenstra-netzlaufwerk"])]),
+    ("Programme installieren", "system-software-install",
+     "Über <b>Programme installieren und entfernen</b> finden Sie tausende kostenlose Programme – "
+     "ein Klick genügt. Gaming-, Engineering- und Entwickler-Programme schalten Sie unter "
+     "<b>Zusatzpakete</b> dazu.",
+     [("Programme installieren", ["plasma-discover"]), ("Zusatzpakete", ["fenstra-zusatzpakete"])]),
+    ("Windows-Programme", "wine",
+     "Viele Windows-Programme laufen direkt: einfach die Setup-Datei (.exe) doppelklicken. "
+     "Jedes Programm bekommt seinen eigenen, sicheren Bereich. Programme, die nur unter "
+     "Windows funktionieren (z. B. TIA Portal), laufen in der Windows-VM.",
+     [("Windows-Programme verwalten", ["fenstra-programme"])]),
+    ("Einstellungen und Hilfe", "preferences-system",
+     "Alles Weitere finden Sie in der <b>Systemsteuerung</b> (auch auf dem Desktop). "
+     "Kommen Sie von Windows? Mit <b>Daten von Windows übernehmen</b> holen Sie Dokumente, "
+     "Bilder und Lesezeichen herüber.<br><br>Diese Tour finden Sie jederzeit im Startmenü unter "
+     "„Erste Schritte“.",
+     [("Systemsteuerung", ["fenstra-systemsteuerung"]), ("Daten von Windows übernehmen", ["fenstra-umzug"])]),
+]
+
+
+class ErsteSchritte(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("fenstra-seite")
+        self.setWindowTitle(t("Erste Schritte mit Fenstra"))
+        self.resize(640, 420)
+        v = QVBoxLayout(self)
+        self.stapel = QStackedWidget()
+        for titel, icon, text, knoepfe in SEITEN:
+            seite = QWidget()
+            sv = QVBoxLayout(seite)
+            kopf = QHBoxLayout()
+            bild = QLabel()
+            bild.setPixmap(QIcon.fromTheme(icon, QIcon.fromTheme("help-about")).pixmap(64, 64))
+            kopf.addWidget(bild)
+            titel_label = QLabel(t(titel))
+            titel_label.setProperty("rolle", "titel")
+            kopf.addWidget(titel_label, 1)
+            sv.addLayout(kopf)
+            inhalt = QLabel(t(text))
+            inhalt.setWordWrap(True)
+            inhalt.setTextFormat(Qt.TextFormat.RichText)
+            sv.addWidget(inhalt)
+            zeile = QHBoxLayout()
+            for beschriftung, befehl in knoepfe:
+                k = QPushButton(t(beschriftung))
+                k.clicked.connect(lambda _=False, b=befehl: starte(b))
+                zeile.addWidget(k)
+            zeile.addStretch()
+            sv.addLayout(zeile)
+            sv.addStretch()
+            self.stapel.addWidget(seite)
+        v.addWidget(self.stapel, 1)
+
+        unten = QHBoxLayout()
+        self.position = QLabel()
+        self.position.setProperty("rolle", "hinweis")
+        unten.addWidget(self.position, 1)
+        self.zurueck = QPushButton(t("Zurück"))
+        self.zurueck.clicked.connect(lambda: self.gehe(-1))
+        self.weiter = QPushButton(t("Weiter"))
+        self.weiter.setDefault(True)
+        self.weiter.clicked.connect(lambda: self.gehe(+1))
+        unten.addWidget(self.zurueck)
+        unten.addWidget(self.weiter)
+        v.addLayout(unten)
+        self.gehe(0)
+
+    def gehe(self, schritt: int) -> None:
+        neu = self.stapel.currentIndex() + schritt
+        if neu >= self.stapel.count():
+            self.close()
+            return
+        self.stapel.setCurrentIndex(max(0, neu))
+        i = self.stapel.currentIndex()
+        self.position.setText(t("Schritt {a} von {b}").format(a=i + 1, b=self.stapel.count()))
+        self.zurueck.setEnabled(i > 0)
+        self.weiter.setText(t("Fertig") if i == self.stapel.count() - 1 else t("Weiter"))
+
+
+def main() -> int:
+    a = app(t("Erste Schritte"), "fenstra-erste-schritte", "help-about")
+    fenster = ErsteSchritte()
+    fenster.show()
+    return a.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,7 @@
+id = "cad-kommerziell"
+name = "Kommerzielle CAD/CAE-Software (AutoCAD, Inventor, SolidWorks, EPLAN)"
+match = ["autocad*.exe", "*autodesk*.exe", "inventor*.exe", "solidworks*.exe", "sw20*.exe", "eplan*.exe"]
+runtime = "vm"
+status = "vm"
+prefix_per_file = true
+notes = "Diese Programme setzen Lizenzdienste und moderne DirectX-Funktionen voraus und laufen unter Wine nicht zuverlässig. Freie Alternativen sind vorinstalliert: FreeCAD (3D-Konstruktion), LibreCAD (2D-Zeichnungen), KiCad (Elektronik) und QElectroTech (Schaltpläne). Sonst: Windows-VM."

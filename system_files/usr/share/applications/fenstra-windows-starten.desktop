@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Windows starten
+Name[en]=Restart into Windows
+Comment=Computer neu starten und einmalig Windows öffnen
+Exec=/usr/bin/fenstra-windows-starten
+Icon=system-reboot
+Terminal=false
+Categories=System;
+Keywords=Windows;Dual-Boot;Neustart;Zweites System;

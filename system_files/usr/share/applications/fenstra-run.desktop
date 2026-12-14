@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Windows-Programm starten
+Name[en]=Run Windows program
+Comment=Startet Windows-Programme in einem eigenen Sandkasten
+Exec=/usr/bin/fenstra-run %f
+Icon=wine
+Terminal=false
+NoDisplay=true
+MimeType=application/x-ms-dos-executable;application/x-msdownload;application/x-msi;application/x-ms-shortcut;application/x-wine-extension-msp;application/x-bat;
+Categories=System;Emulator;

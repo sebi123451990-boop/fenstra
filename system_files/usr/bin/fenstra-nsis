@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# „Windows-Installer erstellen (NSIS)“: NSIS-Skript (.nsi) auswählen und daraus
+# eine Windows-Setup.exe bauen – direkt unter Linux, ohne Wine.
+#   fenstra-nsis [DATEI.nsi]
+# shellcheck disable=SC1111
+set -euo pipefail
+
+TITEL="Windows-Installer erstellen (NSIS)"
+
+if ! command -v makensis >/dev/null 2>&1; then
+    kdialog --title "$TITEL" --error "NSIS (makensis) ist nicht installiert."
+    exit 1
+fi
+
+skript="${1:-}"
+if [[ -z "$skript" ]]; then
+    if ! skript=$(kdialog --title "$TITEL – NSIS-Skript wählen" \
+            --getopenfilename "$HOME" "NSIS-Skripte (*.nsi)"); then
+        exit 0
+    fi
+fi
+[[ -f "$skript" ]] || { kdialog --title "$TITEL" --error "Datei nicht gefunden: $skript"; exit 1; }
+
+log=$(mktemp --suffix=.log)
+cd "$(dirname "$skript")"
+if makensis -V3 "$skript" > "$log" 2>&1; then
+    # makensis meldet die erzeugte Datei als „Output: "…"“
+    ergebnis=$(sed -n 's/^Output: "\(.*\)"$/\1/p' "$log" | tail -n1)
+    if kdialog --title "$TITEL" --yesno "Fertig! Der Installer wurde erstellt:
+
+${ergebnis:-(siehe Protokoll)}
+
+Ordner öffnen?" --yes-label "Ordner öffnen" --no-label "Schließen"; then
+        xdg-open "$(dirname "${ergebnis:-$skript}")" >/dev/null 2>&1 &
+    fi
+    rm -f "$log"
+else
+    kdialog --title "$TITEL" --textbox "$log" 900 600 || true
+    kdialog --title "$TITEL" --error "Beim Erstellen ist ein Fehler aufgetreten. Das Protokoll liegt unter:
+$log"
+    exit 1
+fi

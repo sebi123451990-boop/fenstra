@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# „Startmenü reparieren“: Fenstra wieder als ersten Starteintrag setzen
+# (z. B. wenn nach einem Windows-Update direkt Windows startet).
+# shellcheck disable=SC1111
+set -euo pipefail
+if ausgabe=$(pkexec /usr/libexec/fenstra/dualboot bootreparatur 2>&1 && pkexec /usr/libexec/fenstra/dualboot pruefen 2>&1); then
+    kdialog --title "Startmenü reparieren" --msgbox "Fertig. Fenstra startet wieder zuerst, Windows ist im Auswahlmenü.
+
+$ausgabe"
+else
+    kdialog --title "Startmenü reparieren" --error "Reparatur fehlgeschlagen:
+
+$ausgabe"
+    exit 1
+fi

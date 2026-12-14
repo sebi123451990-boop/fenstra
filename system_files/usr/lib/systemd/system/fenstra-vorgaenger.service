@@ -1,0 +1,12 @@
+[Unit]
+# Nicht im Live-System vom USB-Stick ausführen
+ConditionKernelCommandLine=!rd.live.image
+Description=Fenstra – Vorgängerversionen (Schnappschüsse von /var/home) einrichten
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/fenstra/vorgaenger-einrichten
+
+[Install]
+WantedBy=multi-user.target

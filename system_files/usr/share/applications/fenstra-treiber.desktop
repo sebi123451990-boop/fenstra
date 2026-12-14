@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Treiber installieren
+Name[en]=Install drivers
+Comment=Drucker-, Scanner- oder andere Herstellertreiber (.rpm) installieren
+Comment[en]=Install printer, scanner or other vendor drivers (.rpm)
+Exec=/usr/bin/fenstra-treiber %f
+Icon=preferences-devices-printer
+Terminal=false
+MimeType=application/x-rpm;application/x-redhat-package-manager;
+Categories=Settings;HardwareSettings;
+Keywords=Treiber;Driver;Drucker;Scanner;rpm;Hardware;

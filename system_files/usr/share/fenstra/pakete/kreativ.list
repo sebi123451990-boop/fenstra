@@ -1,0 +1,6 @@
+# Titel: Kreativ-Paket
+# Beschreibung: Bildbearbeitung (GIMP), Vektorgrafik (Inkscape), Videoschnitt (Kdenlive)
+# Rund 2–3 GB – darum nicht mehr in der Grundausstattung.
+org.gimp.GIMP
+org.inkscape.Inkscape
+org.kde.kdenlive

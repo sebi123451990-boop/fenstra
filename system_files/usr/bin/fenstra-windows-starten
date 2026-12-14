@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# „Windows starten“: Computer einmalig in Windows neu starten.
+# shellcheck disable=SC1111
+set -euo pipefail
+
+if ! kdialog --title "Windows starten" --icon system-reboot \
+        --yesno "Der Computer wird jetzt neu gestartet und öffnet Windows.
+
+Ungespeicherte Arbeit vorher speichern!
+Beim übernächsten Start kommt automatisch wieder Fenstra." \
+        --yes-label "Neu starten" --no-label "Abbrechen"; then
+    exit 0
+fi
+
+if ! fehler=$(pkexec /usr/libexec/fenstra/windows-einmalig 2>&1); then
+    kdialog --title "Windows starten" --error "Windows konnte nicht als nächster Start gesetzt werden.
+
+$fehler
+
+Alternative: Beim Einschalten im Auswahlmenü „Windows“ wählen."
+    exit 1
+fi
+systemctl reboot

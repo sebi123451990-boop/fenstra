@@ -1,0 +1,481 @@
+#!/usr/bin/env python3
+"""fenstra-run – startet Windows-Programme unter Fenstra.
+
+Jedes Programm bekommt automatisch einen eigenen Sandkasten (Wine-Prefix).
+Bekannte Programme werden über Rezepte passend eingerichtet; was unter Wine
+nicht läuft, wird an die Windows-VM verwiesen.
+
+Aufruf:
+  fenstra-run DATEI.exe [ARGUMENTE ...]   Programm oder Installer starten
+  fenstra-run --list                      Sandkästen anzeigen
+  fenstra-run --config NAME               Wine-Einstellungen eines Sandkastens
+  fenstra-run --tricks NAME VERB ...      winetricks in einem Sandkasten ausführen
+  fenstra-run --delete NAME               Sandkasten samt Programm löschen
+  fenstra-run --dry-run DATEI.exe         nur anzeigen, was passieren würde
+"""
+
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+VERSION = "0.1.0"
+
+SYSTEM_RECIPES = Path("/usr/share/fenstra/recipes")
+# wine   = normales Windows-Programm
+# proton = Spiel (Proton über umu-launcher)
+# vm     = läuft nur in der Windows-VM zuverlässig
+# native = es gibt eine bessere Linux-Version, nur Hinweis anzeigen
+VALID_RUNTIMES = {"wine", "proton", "vm", "native"}
+
+# Wörter, die in Dateinamen von Installern vorkommen, aber nichts über das Programm sagen
+NOISE_TOKENS = {
+    "setup", "install", "installer", "installation", "x64", "x86", "x86_64",
+    "amd64", "arm64", "win", "win32", "win64", "windows", "full", "offline",
+    "online", "web", "portable", "release", "final", "latest", "stable",
+    "de", "en", "multi", "multilang", "bit", "64bit", "32bit", "msi", "exe",
+}
+
+
+# --------------------------------------------------------------------------- #
+# Pfade
+# --------------------------------------------------------------------------- #
+
+def prefix_root() -> Path:
+    env = os.environ.get("FENSTRA_PREFIX_ROOT")
+    if env:
+        return Path(env)
+    data = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local/share")
+    return Path(data) / "fenstra" / "prefixes"
+
+
+def recipe_dirs() -> list[Path]:
+    env = os.environ.get("FENSTRA_RECIPES_DIR")
+    if env:
+        return [Path(p) for p in env.split(":") if p]
+    config = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    # Eigene Rezepte des Nutzers überschreiben System-Rezepte mit gleicher id
+    return [SYSTEM_RECIPES, Path(config) / "fenstra" / "recipes"]
+
+
+# --------------------------------------------------------------------------- #
+# Rezepte
+# --------------------------------------------------------------------------- #
+
+@dataclass
+class Recipe:
+    id: str
+    name: str
+    match: list[str] = field(default_factory=list)
+    runtime: str = "wine"
+    status: str = "unbekannt"
+    winver: str = "win10"
+    winetricks: list[str] = field(default_factory=list)
+    env: dict[str, str] = field(default_factory=dict)
+    dll_overrides: dict[str, str] = field(default_factory=dict)
+    gameid: str = "umu-default"
+    prefix_per_file: bool = False   # z. B. GOG: jedes Spiel eigener Sandkasten
+    notes: str = ""
+
+    def setup_hash(self) -> str:
+        data = json.dumps(
+            {"winver": self.winver, "winetricks": self.winetricks, "runtime": self.runtime},
+            sort_keys=True,
+        )
+        return hashlib.sha256(data.encode()).hexdigest()[:16]
+
+
+DEFAULT_RECIPE = Recipe(id="", name="Unbekanntes Programm")
+
+
+def load_recipe(path: Path) -> Recipe:
+    with path.open("rb") as fh:
+        raw = tomllib.load(fh)
+    for key in ("id", "name", "match"):
+        if key not in raw:
+            raise ValueError(f"{path.name}: Pflichtfeld '{key}' fehlt")
+    runtime = raw.get("runtime", "wine")
+    if runtime not in VALID_RUNTIMES:
+        raise ValueError(f"{path.name}: runtime '{runtime}' ungültig ({', '.join(sorted(VALID_RUNTIMES))})")
+    return Recipe(
+        id=str(raw["id"]),
+        name=str(raw["name"]),
+        match=[str(m).lower() for m in raw["match"]],
+        runtime=runtime,
+        status=str(raw.get("status", "unbekannt")),
+        winver=str(raw.get("winver", "win10")),
+        winetricks=[str(v) for v in raw.get("winetricks", [])],
+        env={str(k): str(v) for k, v in raw.get("env", {}).items()},
+        dll_overrides={str(k): str(v) for k, v in raw.get("dll_overrides", {}).items()},
+        gameid=str(raw.get("gameid", "umu-default")),
+        prefix_per_file=bool(raw.get("prefix_per_file", False)),
+        notes=str(raw.get("notes", "")).strip(),
+    )
+
+
+def load_recipes() -> dict[str, Recipe]:
+    recipes: dict[str, Recipe] = {}
+    for directory in recipe_dirs():
+        if not directory.is_dir():
+            continue
+        for path in sorted(directory.glob("*.toml")):
+            try:
+                recipe = load_recipe(path)
+            except (ValueError, tomllib.TOMLDecodeError) as exc:
+                print(f"Warnung: Rezept übersprungen – {exc}", file=sys.stderr)
+                continue
+            recipes[recipe.id] = recipe
+    return recipes
+
+
+def _specificity(pattern: str) -> int:
+    """Je mehr feste Zeichen ein Muster hat, desto genauer ist es."""
+    return sum(1 for ch in pattern if ch not in "*?[]")
+
+
+def find_recipe(filename: str, recipes: dict[str, Recipe]) -> Recipe | None:
+    """Wählt das Rezept mit dem genauesten passenden Muster."""
+    name = filename.lower()
+    best: tuple[int, Recipe] | None = None
+    for recipe in recipes.values():
+        for pattern in recipe.match:
+            if fnmatch.fnmatch(name, pattern):
+                score = _specificity(pattern)
+                if best is None or score > best[0]:
+                    best = (score, recipe)
+    return best[1] if best else None
+
+
+# --------------------------------------------------------------------------- #
+# Sandkästen (Wine-Prefixe)
+# --------------------------------------------------------------------------- #
+
+def prefix_name_from_file(path: Path) -> str:
+    """Leitet aus einem Dateinamen einen sauberen Sandkasten-Namen ab.
+
+    'npp.8.6.4.Installer.x64.exe' -> 'npp'
+    'Firefox Setup 120.0.exe'     -> 'firefox'
+    """
+    tokens = re.split(r"[^a-z0-9+]+", path.stem.lower())
+    kept = []
+    for token in tokens:
+        if not token or token in NOISE_TOKENS:
+            continue
+        if re.fullmatch(r"v?\d+[a-z]?", token):       # Versionsnummern
+            continue
+        token = re.sub(r"(?<=[a-z+])\d+$", "", token)  # '7z2408' -> '7z'
+        token = token.replace("+", "p")
+        if token and token not in NOISE_TOKENS:
+            kept.append(token)
+    name = "-".join(kept)[:40].strip("-")
+    return name or "programm"
+
+
+def prefix_from_path(path: Path) -> str | None:
+    """Liegt die Datei schon in einem Sandkasten, gehört sie zu diesem."""
+    root = prefix_root().resolve()
+    try:
+        rel = path.resolve().relative_to(root)
+    except ValueError:
+        return None
+    return rel.parts[0] if rel.parts else None
+
+
+def read_meta(prefix: Path) -> dict:
+    meta = prefix / "fenstra.json"
+    if meta.is_file():
+        try:
+            return json.loads(meta.read_text())
+        except json.JSONDecodeError:
+            return {}
+    return {}
+
+
+def write_meta(prefix: Path, data: dict) -> None:
+    prefix.mkdir(parents=True, exist_ok=True)
+    (prefix / "fenstra.json").write_text(json.dumps(data, indent=2, ensure_ascii=False))
+
+
+# --------------------------------------------------------------------------- #
+# Rückmeldungen an den Nutzer
+# --------------------------------------------------------------------------- #
+
+def tell(message: str, error: bool = False, dry_run: bool = False) -> None:
+    print(message, file=sys.stderr if error else sys.stdout)
+    if dry_run or not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+        return
+    if shutil.which("kdialog"):
+        subprocess.run(["kdialog", "--title", "Fenstra", "--error" if error else "--msgbox", message])
+    elif shutil.which("notify-send"):
+        subprocess.run(["notify-send", "Fenstra", message])
+
+
+# --------------------------------------------------------------------------- #
+# Befehle zusammenbauen
+# --------------------------------------------------------------------------- #
+
+@dataclass
+class Plan:
+    prefix_name: str
+    prefix: Path
+    recipe: Recipe
+    env: dict[str, str]
+    setup: list[list[str]]
+    run: list[str]
+    cwd: Path
+
+
+def build_env(recipe: Recipe, prefix: Path) -> dict[str, str]:
+    env = {"WINEPREFIX": str(prefix), "WINEDEBUG": os.environ.get("WINEDEBUG", "-all")}
+    if recipe.dll_overrides:
+        env["WINEDLLOVERRIDES"] = ";".join(f"{dll}={mode}" for dll, mode in sorted(recipe.dll_overrides.items()))
+    if recipe.runtime == "proton":
+        env["GAMEID"] = recipe.gameid
+        env.setdefault("PROTONPATH", os.environ.get("PROTONPATH", "GE-Proton"))
+    env.update(recipe.env)
+    return env
+
+
+def run_command(recipe: Recipe, file: Path, args: list[str]) -> list[str]:
+    suffix = file.suffix.lower()
+    if recipe.runtime == "proton":
+        return ["umu-run", str(file), *args]
+    if suffix == ".msi":
+        return ["wine", "msiexec", "/i", str(file), *args]
+    if suffix == ".lnk":
+        return ["wine", "start", "/unix", str(file), *args]
+    if suffix in (".bat", ".cmd"):
+        return ["wine", "cmd", "/c", str(file), *args]
+    return ["wine", str(file), *args]
+
+
+def setup_commands(recipe: Recipe, prefix: Path) -> list[list[str]]:
+    """Einrichtung eines neuen (oder geänderten) Sandkastens."""
+    if recipe.setup_hash() == read_meta(prefix).get("setup_hash"):
+        return []
+    verbs = [recipe.winver, *recipe.winetricks] if recipe.winver else list(recipe.winetricks)
+    if recipe.runtime == "proton":
+        return [["umu-run", "winetricks", "-q", *recipe.winetricks]] if recipe.winetricks else []
+    cmds = [["wineboot", "-u"]]
+    if verbs:
+        cmds.append(["winetricks", "-q", *verbs])
+    return cmds
+
+
+def make_plan(file: Path, args: list[str], recipes: dict[str, Recipe], forced_prefix: str | None = None) -> Plan:
+    recipe = find_recipe(file.name, recipes)
+    prefix_name = forced_prefix or prefix_from_path(file)
+    if prefix_name is None:
+        if recipe and not recipe.prefix_per_file:
+            prefix_name = recipe.id
+        else:
+            prefix_name = prefix_name_from_file(file)
+    if recipe is None:
+        # Programm aus einem bestehenden Sandkasten: dessen Rezept weiterverwenden
+        stored = read_meta(prefix_root() / prefix_name).get("recipe")
+        recipe = recipes.get(stored) if stored else None
+    recipe = recipe or DEFAULT_RECIPE
+    prefix = prefix_root() / prefix_name
+    return Plan(
+        prefix_name=prefix_name,
+        prefix=prefix,
+        recipe=recipe,
+        env=build_env(recipe, prefix),
+        setup=setup_commands(recipe, prefix) if recipe.runtime in ("wine", "proton") else [],
+        run=run_command(recipe, file, args),
+        cwd=file.parent,
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Ausführen
+# --------------------------------------------------------------------------- #
+
+def execute(plan: Plan, dry_run: bool) -> int:
+    r = plan.recipe
+    if r.runtime == "vm":
+        msg = (f"„{r.name}“ läuft unter Wine nicht zuverlässig.\n\n"
+               f"{r.notes}\n\n"
+               "Installiere es stattdessen in der Windows-VM:\n"
+               "  fenstra-vm einrichten   (einmalig)\n"
+               "  fenstra-vm start        (VM starten und Installer dort ausführen)")
+        tell(msg, dry_run=dry_run)
+        return 3
+    if r.runtime == "native":
+        tell(f"„{r.name}“: {r.notes}", dry_run=dry_run)
+        return 0
+
+    needed = plan.run[0]
+    if not dry_run and shutil.which(needed) is None:
+        tell(f"„{needed}“ ist nicht installiert – das Programm kann nicht gestartet werden.", error=True)
+        return 127
+
+    env = {**os.environ, **plan.env}
+    if dry_run:
+        print(f"Sandkasten : {plan.prefix_name}  ({plan.prefix})")
+        print(f"Rezept     : {r.id or '(keins – Standard)'}  [{r.runtime}, Status: {r.status}]")
+        for k, v in sorted(plan.env.items()):
+            print(f"Umgebung   : {k}={v}")
+        for cmd in plan.setup:
+            print(f"Einrichten : {' '.join(cmd)}")
+        print(f"Start      : {' '.join(plan.run)}")
+        return 0
+
+    plan.prefix.mkdir(parents=True, exist_ok=True)
+    for cmd in plan.setup:
+        if shutil.which(cmd[0]) is None:
+            print(f"Warnung: {cmd[0]} fehlt, Einrichtungsschritt übersprungen", file=sys.stderr)
+            continue
+        result = subprocess.run(cmd, env=env)
+        if result.returncode != 0:
+            print(f"Warnung: '{' '.join(cmd)}' endete mit Code {result.returncode}", file=sys.stderr)
+    meta = read_meta(plan.prefix)
+    meta.update({"recipe": r.id or None, "setup_hash": r.setup_hash(), "runtime": r.runtime})
+    write_meta(plan.prefix, meta)
+
+    if r.notes and r.status != "gut" and not meta.get("notes_shown"):
+        tell(f"Hinweis zu „{r.name}“:\n{r.notes}")
+        meta["notes_shown"] = True
+        write_meta(plan.prefix, meta)
+
+    return subprocess.run(plan.run, env=env, cwd=plan.cwd).returncode
+
+
+# --------------------------------------------------------------------------- #
+# Verwaltung
+# --------------------------------------------------------------------------- #
+
+START_MENUS = [
+    "drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs",
+    "drive_c/users/*/AppData/Roaming/Microsoft/Windows/Start Menu/Programs",
+    "drive_c/users/*/Start Menu/Programs",
+]
+
+
+def prefix_programs(prefix: Path) -> list[dict]:
+    """Startmenü-Verknüpfungen (.lnk) eines Sandkastens – die „installierten Programme“."""
+    gefunden: dict[str, dict] = {}
+    for muster in START_MENUS:
+        for menu in prefix.glob(muster):
+            for lnk in sorted(menu.rglob("*.lnk")):
+                name = lnk.stem
+                if re.search(r"(uninstall|deinstall|entfernen|readme|liesmich|website|help|hilfe)", name, re.I):
+                    continue
+                gefunden.setdefault(name.lower(), {"name": name, "pfad": str(lnk)})
+    return sorted(gefunden.values(), key=lambda e: e["name"].lower())
+
+
+def prefix_info() -> list[dict]:
+    root = prefix_root()
+    prefixes = sorted(p for p in root.iterdir() if p.is_dir()) if root.is_dir() else []
+    recipes = load_recipes()
+    infos = []
+    for p in prefixes:
+        meta = read_meta(p)
+        r = recipes.get(meta.get("recipe") or "")
+        infos.append({
+            "name": p.name,
+            "pfad": str(p),
+            "rezept": meta.get("recipe"),
+            "anzeigename": r.name if r else p.name,
+            "status": r.status if r else "unbekannt",
+            "laufzeit": meta.get("runtime", "wine"),
+            "programme": prefix_programs(p),
+        })
+    return infos
+
+
+def cmd_list(as_json: bool = False) -> int:
+    if as_json:
+        print(json.dumps(prefix_info(), ensure_ascii=False, indent=2))
+        return 0
+    root = prefix_root()
+    prefixes = sorted(p for p in root.iterdir() if p.is_dir()) if root.is_dir() else []
+    if not prefixes:
+        print("Noch keine Windows-Programme eingerichtet.")
+        return 0
+    for p in prefixes:
+        meta = read_meta(p)
+        print(f"{p.name:30} Rezept: {meta.get('recipe') or '-':25} Laufzeit: {meta.get('runtime', '?')}")
+    return 0
+
+
+def cmd_delete(name: str, yes: bool) -> int:
+    target = prefix_root() / name
+    if not target.is_dir() or target.resolve().parent != prefix_root().resolve():
+        print(f"Sandkasten „{name}“ gibt es nicht.", file=sys.stderr)
+        return 1
+    if not yes:
+        answer = input(f"„{name}“ mit allen darin installierten Programmen löschen? [j/N] ")
+        if answer.strip().lower() not in ("j", "ja", "y", "yes"):
+            print("Abgebrochen.")
+            return 1
+    shutil.rmtree(target)
+    print(f"„{name}“ gelöscht.")
+    return 0
+
+
+def cmd_in_prefix(name: str, command: list[str]) -> int:
+    target = prefix_root() / name
+    if not target.is_dir():
+        print(f"Sandkasten „{name}“ gibt es nicht.", file=sys.stderr)
+        return 1
+    return subprocess.run(command, env={**os.environ, "WINEPREFIX": str(target)}).returncode
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="fenstra-run",
+        description="Windows-Programme unter Fenstra starten – jedes in seinem eigenen Sandkasten.",
+    )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
+    parser.add_argument("--list", action="store_true", help="Sandkästen anzeigen")
+    parser.add_argument("--json", action="store_true", help="mit --list: Ausgabe als JSON (inkl. Programme)")
+    parser.add_argument("--uninstaller", metavar="NAME", help="Windows-Deinstallation in einem Sandkasten öffnen")
+    parser.add_argument("--delete", metavar="NAME", help="Sandkasten löschen")
+    parser.add_argument("--yes", action="store_true", help="ohne Rückfrage löschen")
+    parser.add_argument("--config", metavar="NAME", help="winecfg für einen Sandkasten öffnen")
+    parser.add_argument("--tricks", metavar="NAME", help="winetricks in einem Sandkasten (Verben folgen)")
+    parser.add_argument("--prefix", metavar="NAME", help="bestimmten Sandkasten erzwingen")
+    parser.add_argument("--dry-run", action="store_true", help="nur anzeigen, nichts ausführen")
+    parser.add_argument("file", nargs="?", help="Windows-Programm (.exe, .msi, .lnk, .bat)")
+    parser.add_argument("args", nargs=argparse.REMAINDER, help="Argumente für das Programm")
+    ns = parser.parse_args(argv)
+
+    if ns.list:
+        return cmd_list(ns.json)
+    if ns.uninstaller:
+        return cmd_in_prefix(ns.uninstaller, ["wine", "uninstaller"])
+    if ns.delete:
+        return cmd_delete(ns.delete, ns.yes)
+    if ns.config:
+        return cmd_in_prefix(ns.config, ["winecfg"])
+    if ns.tricks:
+        verbs = ([ns.file] if ns.file else []) + ns.args
+        if not verbs:   # ohne Angaben: grafische Auswahl
+            return cmd_in_prefix(ns.tricks, ["winetricks", "--gui"])
+        return cmd_in_prefix(ns.tricks, ["winetricks", "-q", *verbs])
+    if not ns.file:
+        parser.print_help()
+        return 2
+
+    file = Path(ns.file).expanduser()
+    if not file.is_file():
+        tell(f"Datei nicht gefunden: {file}", error=True, dry_run=ns.dry_run)
+        return 1
+    plan = make_plan(file.resolve(), ns.args, load_recipes(), ns.prefix)
+    return execute(plan, ns.dry_run)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

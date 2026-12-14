@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Service
+MimeType=application/octet-stream;inode/directory;all/allfiles;
+Actions=verknuepfung;
+
+[Desktop Action verknuepfung]
+Name=Verknüpfung erstellen
+Name[en]=Create shortcut
+Icon=insert-link
+Exec=fenstra-kontext verknuepfung %F

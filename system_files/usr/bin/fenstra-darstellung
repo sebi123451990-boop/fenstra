@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""Taskleiste und Startmenü – Darstellung umschalten.
+
+  Taskleiste:  dunkel (Glas, Standard) · hell
+  Startmenü:   Fenstra (Standard, Kickoff) · Windows 7 (zweispaltig)
+  Leistung:    automatisch · optimale Darstellung · optimale Leistung (siehe fenstra_leistung)
+
+Der Startmenü-Wechsel tauscht nur das Widget in der Taskleiste aus (Position bleibt)
+und startet die Plasma-Oberfläche kurz neu.
+"""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "share/fenstra/python"))
+sys.path.insert(0, "/usr/share/fenstra/python")
+
+import fenstra_leistung as leistung  # noqa: E402
+from fenstra_i18n import t  # noqa: E402
+
+KONFIG = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+APPLETSRC = KONFIG / "plasma-org.kde.plasma.desktop-appletsrc"
+PLASMARC = KONFIG / "plasmarc"
+MENUES = {"kickoff": "org.kde.plasma.kickoff", "win7": "org.fenstra.startmenue"}
+THEMES = {"dunkel": "breeze-dark", "hell": "default"}
+
+
+def startmenue_tauschen(text: str, nach: str) -> tuple[str, int]:
+    """Ersetzt in der Plasma-Konfiguration das Startmenü-Widget. Gibt (neuer Text, Anzahl) zurück."""
+    ziel = MENUES[nach]
+    andere = [p for p in MENUES.values() if p != ziel]
+    muster = re.compile(r"^plugin=(" + "|".join(map(re.escape, andere)) + r")$", re.M)
+    return muster.subn(f"plugin={ziel}", text)
+
+
+def aktuelles_menue(text: str) -> str:
+    if f"plugin={MENUES['win7']}" in text:
+        return "win7"
+    return "kickoff"
+
+
+def aktuelle_taskleiste(plasmarc: Path = PLASMARC) -> str:
+    try:
+        m = re.search(r"^\s*name\s*=\s*(\S+)", plasmarc.read_text(encoding="utf-8"), re.M)
+    except OSError:
+        m = None
+    return "hell" if m and m.group(1) == THEMES["hell"] else "dunkel"
+
+
+def taskleiste_setzen(stil: str) -> None:
+    subprocess.run(["plasma-apply-desktoptheme", THEMES[stil]], check=False)
+
+
+def startmenue_setzen(stil: str) -> bool:
+    try:
+        text = APPLETSRC.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    neu, anzahl = startmenue_tauschen(text, stil)
+    if anzahl == 0:
+        return aktuelles_menue(text) == stil
+    APPLETSRC.with_suffix(".fenstra-sicherung").write_text(text, encoding="utf-8")
+    # Plasma schreibt beim Beenden seine Konfiguration – daher erst beenden, dann ändern, dann starten
+    subprocess.run(["systemctl", "--user", "stop", "plasma-plasmashell.service"], check=False)
+    APPLETSRC.write_text(neu, encoding="utf-8")
+    subprocess.run(["systemctl", "--user", "start", "plasma-plasmashell.service"], check=False)
+    return True
+
+
+def main() -> int:
+    from PyQt6.QtWidgets import (QButtonGroup, QGroupBox, QHBoxLayout, QLabel, QPushButton,
+                                 QRadioButton, QVBoxLayout, QWidget)
+
+    from fenstra_qt import app
+
+    a = app(t("Taskleiste und Startmenü"), "fenstra-darstellung", "preferences-desktop-theme")
+    w = QWidget()
+    w.setObjectName("fenstra-seite")
+    w.setWindowTitle(t("Taskleiste und Startmenü"))
+    v = QVBoxLayout(w)
+    titel = QLabel(t("Taskleiste und Startmenü anpassen"))
+    titel.setProperty("rolle", "titel")
+    v.addWidget(titel)
+
+    def gruppe(ueberschrift, optionen, aktuell):
+        box = QGroupBox(ueberschrift)
+        lay = QVBoxLayout(box)
+        knoepfe = QButtonGroup(box)
+        for schluessel, text in optionen:
+            r = QRadioButton(text)
+            r.setProperty("schluessel", schluessel)
+            r.setChecked(schluessel == aktuell)
+            knoepfe.addButton(r)
+            lay.addWidget(r)
+        v.addWidget(box)
+        return knoepfe
+
+    try:
+        menue_jetzt = aktuelles_menue(APPLETSRC.read_text(encoding="utf-8"))
+    except OSError:
+        menue_jetzt = "kickoff"
+    leiste = gruppe(t("Taskleiste"), [("dunkel", t("Dunkel mit Glas-Effekt (Standard)")), ("hell", t("Hell"))],
+                    aktuelle_taskleiste())
+    menue = gruppe(t("Startmenü"), [("kickoff", t("Fenstra (Standard)")),
+                                    ("win7", t("Windows 7 – zweispaltig mit Orten und Systemsteuerung (Vorschau)"))],
+                   menue_jetzt)
+    effekte = gruppe(t("Leistung und Effekte"), [
+        ("auto", t("Automatisch nach Hardware (empfohlen)")),
+        ("schoen", t("Optimale Darstellung – Glas-Effekt, Animationen, Dateiindex")),
+        ("schnell", t("Optimale Leistung – für ältere oder schwache Computer"))], leistung.modus())
+    erkannt = QLabel(t("Dieser Computer: {hw} – automatisch gewählt: {stufe}").format(
+        hw=leistung.beschreibung(),
+        stufe=t("Optimale Leistung") if leistung.stufe("auto") == "schnell" else t("Optimale Darstellung")))
+    erkannt.setProperty("rolle", "hinweis")
+    erkannt.setWordWrap(True)
+    v.addWidget(erkannt)
+    hinweis = QLabel(t("Beim Wechsel des Startmenüs wird die Taskleiste kurz neu geladen."))
+    hinweis.setProperty("rolle", "hinweis")
+    v.addWidget(hinweis)
+    unten = QHBoxLayout()
+    unten.addStretch()
+    ok = QPushButton(t("Übernehmen"))
+    unten.addWidget(ok)
+    v.addLayout(unten)
+
+    def uebernehmen():
+        taskleiste_setzen(leiste.checkedButton().property("schluessel"))
+        startmenue_setzen(menue.checkedButton().property("schluessel"))
+        neu = effekte.checkedButton().property("schluessel")
+        if neu != leistung.modus() or leistung.stufe(neu) != leistung.angewendet():
+            leistung.setzen(neu)
+
+    ok.clicked.connect(uebernehmen)
+    w.resize(560, 520)
+    w.show()
+    return a.exec()
+
+
+if __name__ == "__main__":
+    if shutil.which("plasma-apply-desktoptheme") is None and "--test" not in sys.argv:
+        print("Hinweis: plasma-apply-desktoptheme nicht gefunden", file=sys.stderr)
+    sys.exit(main())

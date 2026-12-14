@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""Updates – wie „Windows Update“.
+
+Zeigt die installierte Fenstra-Version und ob ein Update bereitliegt.
+Updates werden im Hintergrund geladen und beim nächsten Neustart aktiv;
+bei Problemen lässt sich die vorherige Version wiederherstellen.
+
+  fenstra-update                    Fenster öffnen
+  fenstra-update --benachrichtigen  nur melden, falls ein Update bereitliegt (beim Anmelden)
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+HELFER = "/usr/libexec/fenstra/update"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "share/fenstra/python"))
+sys.path.insert(0, "/usr/share/fenstra/python")
+from fenstra_i18n import t  # noqa: E402
+
+
+def zustand(status_json: str) -> dict:
+    """Wertet `rpm-ostree status --json` aus."""
+    try:
+        deployments = json.loads(status_json).get("deployments", [])
+    except json.JSONDecodeError:
+        deployments = []
+
+    def version(d):
+        return d.get("version") or (d.get("checksum") or "")[:12] or "?"
+
+    def datum(d):
+        ts = d.get("timestamp")
+        return datetime.fromtimestamp(ts).strftime("%d.%m.%Y") if ts else ""
+
+    gestartet = next((d for d in deployments if d.get("booted")), None)
+    idx = deployments.index(gestartet) if gestartet else -1
+    # Liegt vor der laufenden Version ein Eintrag, ist er die nächste (bereitgelegte) Version
+    neu = deployments[0] if idx > 0 else next((d for d in deployments if d.get("staged")), None)
+    alt = deployments[idx + 1] if 0 <= idx < len(deployments) - 1 else None
+    return {
+        "version": version(gestartet) if gestartet else "?",
+        "datum": datum(gestartet) if gestartet else "",
+        "update_bereit": neu is not None and neu is not gestartet,
+        "update_version": version(neu) if neu else "",
+        "vorherige_version": version(alt) if alt else "",
+    }
+
+
+def status_lesen() -> dict:
+    try:
+        out = subprocess.run(["rpm-ostree", "status", "--json"], capture_output=True, text=True, timeout=60).stdout
+    except (OSError, subprocess.SubprocessError):
+        out = "{}"
+    return zustand(out)
+
+
+def benachrichtigen() -> int:
+    z = status_lesen()
+    if z["update_bereit"]:
+        subprocess.run(["notify-send", "-a", "Fenstra", "-i", "system-software-update",
+                        t("Update bereit"),
+                        t("Fenstra {v} wird beim nächsten Neustart installiert.").format(v=z["update_version"])],
+                       check=False)
+    return 0
+
+
+def gui() -> int:
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "share/fenstra/python"))
+    sys.path.insert(0, "/usr/share/fenstra/python")
+    from PyQt6.QtCore import QProcess
+    from PyQt6.QtGui import QIcon
+    from PyQt6.QtWidgets import QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
+
+    from fenstra_qt import app
+
+    class Updates(QWidget):
+        def __init__(self, lesen=status_lesen):
+            super().__init__()
+            self.lesen = lesen
+            self.setObjectName("fenstra-seite")
+            self.setWindowTitle(t("Updates"))
+            self.resize(640, 420)
+            v = QVBoxLayout(self)
+            kopf = QHBoxLayout()
+            self.bild = QLabel()
+            kopf.addWidget(self.bild)
+            self.titel = QLabel()
+            self.titel.setProperty("rolle", "titel")
+            self.titel.setWordWrap(True)
+            kopf.addWidget(self.titel, 1)
+            v.addLayout(kopf)
+            self.text = QLabel()
+            self.text.setWordWrap(True)
+            v.addWidget(self.text)
+            self.info = QLabel()
+            self.info.setProperty("rolle", "untertitel")
+            v.addWidget(self.info)
+            v.addStretch()
+            self.prozess_text = QLabel()
+            self.prozess_text.setProperty("rolle", "hinweis")
+            v.addWidget(self.prozess_text)
+            leiste = QHBoxLayout()
+            self.k_suchen = QPushButton(QIcon.fromTheme("system-software-update"), t("Nach Updates suchen"))
+            self.k_suchen.clicked.connect(lambda: self.helfer("suchen", t("Suche nach Updates und lade sie herunter …")))
+            self.k_neustart = QPushButton(QIcon.fromTheme("system-reboot"), t("Jetzt neu starten"))
+            self.k_neustart.clicked.connect(lambda: QProcess.startDetached("systemctl", ["reboot"]))
+            self.k_programme = QPushButton(QIcon.fromTheme("update-none"), t("Programme aktualisieren"))
+            self.k_programme.clicked.connect(lambda: self.helfer("programme", t("Aktualisiere Programme …")))
+            self.k_zurueck = QPushButton(QIcon.fromTheme("edit-undo"), t("Vorherige Version wiederherstellen…"))
+            self.k_zurueck.clicked.connect(self.zurueck)
+            for k in (self.k_suchen, self.k_neustart, self.k_programme, self.k_zurueck):
+                leiste.addWidget(k)
+            leiste.addStretch()
+            v.addLayout(leiste)
+            self.proc = QProcess(self)
+            self.proc.finished.connect(self.fertig)
+            self.aktualisieren()
+
+        def aktualisieren(self):
+            z = self.lesen()
+            if z["update_bereit"]:
+                self.bild.setPixmap(QIcon.fromTheme("system-software-update").pixmap(48, 48))
+                self.titel.setText(t("Ein Update ist bereit"))
+                self.text.setText(t("Fenstra {v} wurde heruntergeladen und wird beim nächsten Neustart "
+                                    "installiert. Ihre Dateien und Programme bleiben erhalten.").format(v=z["update_version"]))
+            else:
+                self.bild.setPixmap(QIcon.fromTheme("security-high").pixmap(48, 48))
+                self.titel.setText(t("Fenstra ist auf dem neuesten Stand"))
+                self.text.setText(t("Updates werden im Hintergrund geladen und beim nächsten Neustart "
+                                    "installiert – ohne Wartezeit beim Herunterfahren."))
+            self.k_neustart.setVisible(z["update_bereit"])
+            self.k_zurueck.setEnabled(bool(z["vorherige_version"]))
+            self.info.setText(t("Installierte Version: {v}").format(v=z["version"])
+                              + (" · " + z["datum"] if z["datum"] else "")
+                              + ("   ·   " + t("Vorherige Version: {v}").format(v=z["vorherige_version"])
+                                 if z["vorherige_version"] else ""))
+            self.zustand = z
+
+        def helfer(self, aktion, text):
+            for k in (self.k_suchen, self.k_programme, self.k_zurueck):
+                k.setEnabled(False)
+            self.prozess_text.setText(text)
+            self.proc.start("pkexec", [HELFER, aktion])
+
+        def fertig(self, code, _status):
+            self.prozess_text.setText(t("Fertig.") if code == 0 else
+                                      t("Das hat nicht geklappt (Internetverbindung? Abgebrochen?)."))
+            self.k_suchen.setEnabled(True)
+            self.k_programme.setEnabled(True)
+            self.aktualisieren()
+
+        def zurueck(self):
+            antwort = QMessageBox.question(
+                self, t("Vorherige Version wiederherstellen"),
+                t("Beim nächsten Neustart wird die vorherige Version ({v}) verwendet – zum Beispiel, wenn nach "
+                  "einem Update etwas nicht mehr funktioniert.\n\nIhre Dateien und Programme bleiben erhalten. "
+                  "Fortfahren?").format(v=self.zustand["vorherige_version"]))
+            if antwort == QMessageBox.StandardButton.Yes:
+                self.helfer("zurueck", t("Stelle die vorherige Version wieder her …"))
+
+    a = app(t("Updates"), "fenstra-update", "system-software-update")
+    fenster = Updates()
+    fenster.show()
+    return a.exec()
+
+
+if __name__ == "__main__":
+    if "--benachrichtigen" in sys.argv:
+        sys.exit(benachrichtigen())
+    sys.exit(gui())

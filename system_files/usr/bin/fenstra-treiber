@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# „Treiber installieren“: Herstellertreiber (Drucker, Scanner …) per Doppelklick installieren.
+# shellcheck disable=SC1111
+set -euo pipefail
+TITEL="Treiber installieren"
+datei=${1:-}
+if [[ -z "$datei" ]]; then
+    datei=$(kdialog --title "$TITEL" --getopenfilename "$HOME/Downloads" "Treiberpakete (*.rpm *.deb *.exe *.msi)") || exit 0
+fi
+case "${datei,,}" in
+    *.rpm) ;;
+    *.deb)
+        kdialog --title "$TITEL" --sorry "Dies ist ein Paket für Ubuntu/Debian (.deb).
+
+Fenstra benötigt die Variante für Fedora/Red Hat (.rpm).
+Auf der Herstellerseite meist unter „Linux (rpm)“ zu finden.
+
+Viele Drucker funktionieren auch ganz ohne Herstellertreiber:
+Startmenü → „Geräte und Drucker“ → „Drucker hinzufügen“."
+        exit 0 ;;
+    *.exe|*.msi)
+        kdialog --title "$TITEL" --sorry "Das ist ein Windows-Treiber. Windows-Treiber funktionieren unter Fenstra nicht.
+
+Bitte auf der Herstellerseite nach dem Linux-Treiber (.rpm) suchen –
+oder es zuerst ohne Treiber versuchen:
+Startmenü → „Geräte und Drucker“ → „Drucker hinzufügen“."
+        exit 0 ;;
+    *)  kdialog --title "$TITEL" --error "Unbekanntes Dateiformat: $datei"; exit 1 ;;
+esac
+kdialog --title "$TITEL" --warningcontinuecancel "Treiber installieren:
+$(basename "$datei")
+
+Installieren Sie nur Treiber direkt vom Hersteller.
+Der Treiber wird nach dem nächsten Neustart aktiv." --continue-label "Installieren" || exit 0
+if ausgabe=$(pkexec /usr/libexec/fenstra/treiber-installieren "$datei" 2>&1); then
+    if kdialog --title "$TITEL" --yesno "Der Treiber ist vorbereitet und wird nach einem Neustart aktiv.
+
+Jetzt neu starten?" --yes-label "Neu starten" --no-label "Später"; then
+        systemctl reboot
+    fi
+else
+    kdialog --title "$TITEL" --error "Die Installation ist fehlgeschlagen:
+
+$ausgabe"
+    exit 1
+fi

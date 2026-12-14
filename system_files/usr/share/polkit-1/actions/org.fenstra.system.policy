@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Fenstra</vendor>
+  <action id="org.fenstra.treiber">
+    <description>Treiber installieren</description>
+    <message>Zum Installieren eines Treibers wird das Administrator-Kennwort benötigt.</message>
+    <icon_name>preferences-devices-printer</icon_name>
+    <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/fenstra/treiber-installieren</annotate>
+  </action>
+  <action id="org.fenstra.update">
+    <description>Updates installieren</description>
+    <message>Zum Installieren von Updates wird das Administrator-Kennwort benötigt.</message>
+    <icon_name>system-software-update</icon_name>
+    <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin_keep</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/fenstra/update</annotate>
+  </action>
+  <action id="org.fenstra.netzlaufwerk">
+    <description>Netzlaufwerk verbinden</description>
+    <message>Zum Verbinden eines Netzlaufwerks wird das Administrator-Kennwort benötigt.</message>
+    <icon_name>folder-network</icon_name>
+    <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin_keep</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/fenstra/netzlaufwerk</annotate>
+  </action>
+  <action id="org.fenstra.vm">
+    <description>Windows-VM einrichten</description>
+    <message>Zum Einrichten der Windows-VM wird das Administrator-Kennwort benötigt.</message>
+    <icon_name>computer</icon_name>
+    <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/fenstra/vm-einrichten</annotate>
+  </action>
+  <action id="org.fenstra.domaene">
+    <description>Computer einer Domäne hinzufügen oder entfernen</description>
+    <message>Zum Beitreten oder Verlassen einer Domäne wird das Administrator-Kennwort benötigt.</message>
+    <icon_name>network-workgroup</icon_name>
+    <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/fenstra/domaene</annotate>
+  </action>
+</policyconfig>

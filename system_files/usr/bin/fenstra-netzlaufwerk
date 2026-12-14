@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# „Netzlaufwerk verbinden“ / „Netzlaufwerk trennen“ – wie im Windows-Explorer.
+#   fenstra-netzlaufwerk            verbinden
+#   fenstra-netzlaufwerk trennen    trennen
+# shellcheck disable=SC1111
+set -euo pipefail
+
+HELFER=/usr/libexec/fenstra/netzlaufwerk
+TITEL="Netzlaufwerk verbinden"
+
+verbinden() {
+    local adresse server freigabe rest
+    adresse=$(kdialog --title "$TITEL" --inputbox "Ordner im Netzwerk, z. B.:
+
+    \\\\NAS\\Fotos      oder      \\\\192.168.1.10\\Daten
+
+(So wie unter Windows im Explorer eingegeben.)" "\\\\") || exit 0
+    # \\server\freigabe, //server/freigabe oder smb://server/freigabe akzeptieren
+    rest=${adresse#smb:}
+    rest=${rest//\\//}
+    rest=${rest##/}; rest=${rest##/}
+    server=${rest%%/*}
+    freigabe=${rest#*/}
+    freigabe=${freigabe%/}
+    if [[ -z "$server" || -z "$freigabe" || "$server" == "$rest" ]]; then
+        kdialog --title "$TITEL" --error "Bitte die Adresse in der Form \\\\Server\\Freigabe angeben."
+        exit 1
+    fi
+
+    # freie Laufwerksbuchstaben von Z abwärts
+    local belegt frei=() l
+    belegt=$("$HELFER" liste 2>/dev/null | cut -f1 | tr -d '\n')
+    for l in Z Y X W V U T S R Q P O N M L K J I H G F E D; do
+        [[ "$belegt" == *"$l"* ]] || frei+=("$l:")
+    done
+    [[ ${#frei[@]} -gt 0 ]] || { kdialog --title "$TITEL" --error "Alle Laufwerksbuchstaben sind belegt."; exit 1; }
+    local buchstabe
+    buchstabe=$(kdialog --title "$TITEL" --combobox "Laufwerksbuchstabe:" "${frei[@]}" --default "${frei[0]}") || exit 0
+    buchstabe=${buchstabe%:}
+
+    local benutzer domaene="" kennwort=""
+    benutzer=$(kdialog --title "$TITEL" --inputbox "Benutzername für \\\\$server
+(leer lassen, wenn keine Anmeldung nötig ist)
+
+Mit Domäne: DOMÄNE\\Benutzer" "") || exit 0
+    if [[ "$benutzer" == *\\* ]]; then
+        domaene=${benutzer%%\\*}; benutzer=${benutzer#*\\}
+    fi
+    if [[ -n "$benutzer" ]]; then
+        kennwort=$(kdialog --title "$TITEL" --password "Kennwort für $benutzer auf \\\\$server:") || exit 0
+    fi
+
+    local ausgabe
+    if ausgabe=$(printf '%s\n' "$kennwort" | pkexec "$HELFER" hinzufuegen "$buchstabe" "$server" "$freigabe" "$benutzer" "$domaene" 2>&1); then
+        fenstra-dieser-pc --aktualisieren || true
+        notify-send -a Fenstra -i folder-network "Netzlaufwerk $buchstabe: verbunden" "\\\\$server\\$freigabe" || true
+        dolphin --new-window "/mnt/netz/$buchstabe" >/dev/null 2>&1 &
+    else
+        kdialog --title "$TITEL" --error "Verbinden fehlgeschlagen:
+
+$ausgabe"
+        exit 1
+    fi
+}
+
+trennen() {
+    local liste=() l pfad
+    while IFS=$'\t' read -r l pfad; do
+        liste+=("$l" "$l:  $pfad")
+    done < <("$HELFER" liste 2>/dev/null)
+    if [[ ${#liste[@]} -eq 0 ]]; then
+        kdialog --title "Netzlaufwerk trennen" --msgbox "Es sind keine Netzlaufwerke verbunden."
+        exit 0
+    fi
+    l=$(kdialog --title "Netzlaufwerk trennen" --menu "Welches Netzlaufwerk trennen?" "${liste[@]}") || exit 0
+    if pkexec "$HELFER" entfernen "$l" >/dev/null 2>&1; then
+        fenstra-dieser-pc --aktualisieren || true
+        notify-send -a Fenstra -i folder-network "Netzlaufwerk $l: getrennt" || true
+    else
+        kdialog --title "Netzlaufwerk trennen" --error "Trennen fehlgeschlagen."
+    fi
+}
+
+case "${1:-verbinden}" in
+    trennen) trennen ;;
+    *)       verbinden ;;
+esac

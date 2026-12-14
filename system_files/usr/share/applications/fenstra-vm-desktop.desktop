@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=Windows-Desktop (VM)
+Name[en]=Windows desktop (VM)
+Comment=Den kompletten Windows-Desktop der VM in einem Fenster öffnen
+Comment[en]=Open the full Windows desktop of the VM in a window
+Exec=/usr/bin/fenstra-vm desktop
+Icon=computer
+Terminal=false
+Categories=System;Emulator;
+Keywords=Windows;VM;Remotedesktop;
+Actions=verknuepfung;
+
+[Desktop Action verknuepfung]
+Name=Windows-Programm ins Startmenü …
+Name[en]=Add Windows program to start menu …
+Exec=/usr/bin/fenstra-vm verknuepfung

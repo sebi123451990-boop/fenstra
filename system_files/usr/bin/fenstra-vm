@@ -1,0 +1,217 @@
+#!/usr/bin/env bash
+# Deutsche Anführungszeichen „…“ in Meldungen sind gewollt:
+# shellcheck disable=SC1111
+# fenstra-vm – Windows-VM für Programme, die unter Wine nicht laufen
+# (z. B. TIA Portal, Microsoft 365, AutoCAD).
+# Die Programme erscheinen per RDP-RemoteApp als normale Fenster auf dem Linux-Desktop.
+set -euo pipefail
+
+CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/fenstra"
+CONF="$CONF_DIR/vm.conf"
+APPS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+REG_FILE="/usr/share/fenstra/vm/remoteapp.reg"
+LIBVIRT="qemu:///system"
+
+VM_NAME="windows"
+RDP_IP=""
+RDP_USER=""
+RDP_PASS=""
+
+say()  { printf '%s\n' "$*"; }
+fail() { printf 'Fehler: %s\n' "$*" >&2; exit 1; }
+
+load_conf() {
+    if [[ -f "$CONF" ]]; then
+        # shellcheck source=/dev/null
+        source "$CONF"
+    fi
+}
+
+freerdp_bin() {
+    local b
+    for b in xfreerdp3 xfreerdp sdl-freerdp3 sdl-freerdp; do
+        if command -v "$b" >/dev/null 2>&1; then
+            printf '%s' "$b"
+            return 0
+        fi
+    done
+    fail "FreeRDP ist nicht installiert."
+}
+
+vm_ip() {
+    if [[ -n "$RDP_IP" ]]; then
+        printf '%s' "$RDP_IP"
+        return 0
+    fi
+    local ip
+    ip=$(virsh -c "$LIBVIRT" domifaddr "$VM_NAME" 2>/dev/null \
+        | awk '/ipv4/ { split($4, a, "/"); print a[1]; exit }')
+    [[ -n "$ip" ]] || fail "IP-Adresse der VM „$VM_NAME“ unbekannt. Läuft sie? Sonst RDP_IP in $CONF eintragen."
+    printf '%s' "$ip"
+}
+
+rdp_common() {
+    [[ -n "$RDP_USER" ]] || fail "RDP_USER fehlt in $CONF – erst „fenstra-vm einrichten“ ausführen."
+    printf '%s\n' "/v:$(vm_ip)" "/u:$RDP_USER" "/p:$RDP_PASS" \
+        "/cert:tofu" "+clipboard" "/sound" "/drive:home,$HOME" "/dynamic-resolution"
+}
+
+cmd_einrichten() {
+    say "== Fenstra – Windows-VM einrichten =="
+    say ""
+    if [[ -e /dev/kvm ]]; then
+        say "✓ Hardware-Virtualisierung verfügbar"
+    else
+        say "✗ /dev/kvm fehlt – im BIOS/UEFI „Intel VT-x“ bzw. „AMD-V/SVM“ einschalten."
+    fi
+    if id -nG | tr ' ' '\n' | grep -qx libvirt; then
+        say "✓ Benutzer ist in der Gruppe libvirt"
+    else
+        say "✗ Benutzer fehlt in der Gruppe libvirt. Einmalig ausführen und neu anmelden:"
+        say "     sudo usermod -aG libvirt $USER"
+    fi
+    freerdp_bin >/dev/null && say "✓ FreeRDP vorhanden"
+
+    mkdir -p "$CONF_DIR"
+    if [[ ! -f "$CONF" ]]; then
+        umask 077
+        cat > "$CONF" <<EOF
+# Fenstra – Zugangsdaten zur Windows-VM (nur für dich lesbar)
+VM_NAME="windows"
+RDP_IP=""          # leer = automatisch ermitteln
+RDP_USER=""        # Windows-Benutzername
+RDP_PASS=""        # Windows-Passwort
+EOF
+        say "✓ Konfiguration angelegt: $CONF"
+    fi
+
+    cat <<EOF
+
+Nächste Schritte:
+  1. Windows-ISO von Microsoft laden:
+       https://www.microsoft.com/de-de/software-download/windows11
+     Wichtig: Für RemoteApp wird Windows Pro (oder höher) benötigt, inkl. Lizenz.
+  2. Im „Virtuelle Maschinen“-Programm (virt-manager) eine neue VM mit dem
+     Namen „windows“ anlegen: mind. 4 CPU-Kerne, 8 GB RAM, 80 GB Festplatte.
+  3. In Windows: Einstellungen → System → Remotedesktop → Einschalten.
+  4. In Windows die Datei $REG_FILE
+     importieren (über die geteilte Freigabe „home“ oder per USB-Stick).
+  5. Benutzername und Passwort in $CONF eintragen.
+  6. Testen:  fenstra-vm desktop
+
+Danach Windows-Programme in der VM installieren und mit
+  fenstra-vm verknuepfung "Name" "C:\\Pfad\\zum\\Programm.exe"
+ins Linux-Startmenü holen.
+EOF
+    if command -v virt-manager >/dev/null 2>&1; then
+        (virt-manager >/dev/null 2>&1 &)
+    fi
+}
+
+cmd_start() {
+    local state
+    state=$(virsh -c "$LIBVIRT" domstate "$VM_NAME" 2>/dev/null || true)
+    [[ -n "$state" ]] || fail "VM „$VM_NAME“ nicht gefunden – erst „fenstra-vm einrichten“."
+    if [[ "$state" != "laufend" && "$state" != "running" ]]; then
+        say "Starte VM „$VM_NAME“ …"
+        virsh -c "$LIBVIRT" start "$VM_NAME" >/dev/null
+    fi
+    say "Warte auf Remotedesktop …"
+    local ip=""
+    for _ in $(seq 1 60); do
+        ip=$(RDP_IP="$RDP_IP" vm_ip 2>/dev/null || true)
+        if [[ -n "$ip" ]] && timeout 1 bash -c "exec 3<>/dev/tcp/$ip/3389" 2>/dev/null; then
+            say "VM bereit ($ip)."
+            return 0
+        fi
+        sleep 2
+    done
+    fail "VM antwortet nicht auf Port 3389 (Remotedesktop eingeschaltet?)."
+}
+
+cmd_desktop() {
+    cmd_start
+    mapfile -t opts < <(rdp_common)
+    exec "$(freerdp_bin)" "${opts[@]}" /title:"Windows (Fenstra)"
+}
+
+cmd_app() {
+    local program="${1:-}"
+    [[ -n "$program" ]] || fail "Aufruf: fenstra-vm app \"C:\\Pfad\\Programm.exe\""
+    cmd_start >/dev/null
+    mapfile -t opts < <(rdp_common)
+    local name="${program##*\\}"
+    exec "$(freerdp_bin)" "${opts[@]}" "/app:program:$program,name:${name%.*}"
+}
+
+cmd_verknuepfung() {
+    local name="${1:-}" program="${2:-}"
+    # Ohne Angaben: im Fenster nachfragen
+    if [[ -z "$name" && -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then
+        program=$(kdialog --title "Windows-Programm ins Startmenü" --inputbox \
+            "Pfad des Programms in Windows, z. B.:
+C:\\Program Files\\Siemens\\Automation\\Portal V19\\Bin\\Siemens.Automation.Portal.exe" "C:\\") || return 0
+        name=$(kdialog --title "Windows-Programm ins Startmenü" --inputbox "Name im Startmenü:" \
+            "$(basename "${program//\\//}" .exe)") || return 0
+    fi
+    [[ -n "$name" && -n "$program" ]] || fail "Aufruf: fenstra-vm verknuepfung \"Name\" \"C:\\Pfad\\Programm.exe\""
+    mkdir -p "$APPS_DIR"
+    local slug file
+    slug=$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-//; s/-$//')
+    file="$APPS_DIR/fenstra-vm-$slug.desktop"
+    # Backslashes für das Desktop-Format verdoppeln
+    local escaped=${program//\\/\\\\\\\\}
+    cat > "$file" <<EOF
+[Desktop Entry]
+Type=Application
+Name=$name
+Comment=Windows-Programm (läuft in der Windows-VM)
+Exec=fenstra-vm app "$escaped"
+Icon=computer
+Terminal=false
+Categories=Office;Development;
+EOF
+    update-desktop-database "$APPS_DIR" >/dev/null 2>&1 || true
+    say "„$name“ ist jetzt im Startmenü."
+}
+
+cmd_stop() {
+    virsh -c "$LIBVIRT" shutdown "$VM_NAME"
+}
+
+cmd_hilfe() {
+    cat <<'EOF'
+fenstra-vm – Windows-Programme, die unter Wine nicht laufen
+
+  fenstra-vm einrichten                      Prüfung + Anleitung (einmalig)
+  fenstra-vm start                           VM starten und warten, bis sie bereit ist
+  fenstra-vm desktop                         ganzen Windows-Desktop im Fenster öffnen
+  fenstra-vm app "C:\Pfad\Programm.exe"      einzelnes Programm als Linux-Fenster
+  fenstra-vm verknuepfung "Name" "C:\..."    Programm ins Linux-Startmenü legen
+  fenstra-vm stop                            VM herunterfahren
+
+Dein Linux-Home-Ordner ist in Windows als Laufwerk „home“ sichtbar.
+
+Engineering-Hinweise:
+  • SPS-Verbindung (TIA Portal, CODESYS): Im virt-manager unter
+    „Hardware hinzufügen → PCI-Gerät“ eine zweite Netzwerkkarte direkt an die VM
+    geben, oder „Netzwerk → Bridge“ wählen, damit die VM im Anlagennetz hängt.
+  • USB-Dongles und Programmieradapter: „Hardware hinzufügen → USB-Host-Gerät“.
+EOF
+}
+
+load_conf
+case "${1:-hilfe}" in
+    einrichten)    if [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && command -v fenstra-vm-einrichten >/dev/null; then
+                       exec fenstra-vm-einrichten
+                   fi
+                   cmd_einrichten ;;
+    einrichten-manuell) cmd_einrichten ;;
+    start)         cmd_start ;;
+    desktop)       cmd_desktop ;;
+    app)           shift; cmd_app "$@" ;;
+    verknuepfung)  shift; cmd_verknuepfung "$@" ;;
+    stop)          cmd_stop ;;
+    hilfe|-h|--help) cmd_hilfe ;;
+    *)             cmd_hilfe; exit 2 ;;
+esac

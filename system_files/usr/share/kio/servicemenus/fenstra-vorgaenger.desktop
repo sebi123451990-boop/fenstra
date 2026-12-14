@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Service
+MimeType=application/octet-stream;inode/directory;all/allfiles;
+Actions=vorgaenger;
+
+[Desktop Action vorgaenger]
+Name=Vorgängerversionen wiederherstellen …
+Name[en]=Restore previous versions …
+Icon=document-revert
+Exec=fenstra-vorgaenger %f

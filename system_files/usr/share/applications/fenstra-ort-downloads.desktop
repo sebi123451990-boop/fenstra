@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Downloads
+Name[en]=Downloads
+Exec=/usr/bin/fenstra-ort downloads
+Icon=folder-download
+Terminal=false
+Categories=System;X-Fenstra-Orte;
+Keywords=Ordner;Eigene Dateien;

@@ -1,0 +1,19 @@
+[Unit]
+# Nicht im Live-System vom USB-Stick ausführen
+ConditionKernelCommandLine=!rd.live.image
+Description=Fenstra – Grundausstattung und gewählte Zusatzpakete installieren
+Wants=network-online.target
+After=network-online.target
+# Bei fehlendem Netz bis zu 5 Versuche pro Stunde, sonst beim nächsten Start
+StartLimitIntervalSec=3600
+StartLimitBurst=5
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/fenstra/pakete anwenden
+Restart=on-failure
+RestartSec=60
+TimeoutStartSec=3600
+
+[Install]
+WantedBy=multi-user.target

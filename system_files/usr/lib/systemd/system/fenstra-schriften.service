@@ -1,0 +1,18 @@
+[Unit]
+# Nicht im Live-System vom USB-Stick ausführen
+ConditionKernelCommandLine=!rd.live.image
+ConditionPathExists=!/var/lib/fenstra/ms-schriften-fertig
+Description=Fenstra – Microsoft-Schriften (Arial, Times New Roman …) laden
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=3600
+StartLimitBurst=5
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/fenstra/ms-schriften
+Restart=on-failure
+RestartSec=120
+
+[Install]
+WantedBy=multi-user.target

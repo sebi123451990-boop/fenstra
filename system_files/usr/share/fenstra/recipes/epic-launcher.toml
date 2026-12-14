@@ -1,0 +1,6 @@
+id = "epic-launcher"
+name = "Epic Games Launcher"
+match = ["epicinstaller*.msi", "epicgameslauncher*.msi"]
+runtime = "native"
+status = "gut"
+notes = "Für Epic-Spiele ist der Heroic Games Launcher vorinstalliert. Einfach mit dem Epic-Konto anmelden – Spiele werden dort automatisch mit Proton gestartet."

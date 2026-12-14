@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Programmliste und Programmstart für das Fenstra-Startmenü (und andere Werkzeuge).
+
+  fenstra-starte --liste        alle sichtbaren Programme als JSON (Name, Symbol, Kennung, Suchwörter)
+  fenstra-starte KENNUNG        Programm starten, z. B. fenstra-starte org.kde.dolphin.desktop
+"""
+from __future__ import annotations
+
+import configparser
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+
+def daten_ordner() -> list[Path]:
+    home = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
+    system = os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":")
+    extra = [home / "flatpak/exports/share", Path("/var/lib/flatpak/exports/share")]
+    return [home] + extra + [Path(p) for p in system if p]
+
+
+def desktop_dateien() -> dict[str, Path]:
+    """Kennung → Datei; frühere Ordner haben Vorrang (wie in der XDG-Spezifikation)."""
+    gefunden: dict[str, Path] = {}
+    for basis in daten_ordner():
+        ordner = basis / "applications"
+        if not ordner.is_dir():
+            continue
+        for datei in ordner.rglob("*.desktop"):
+            kennung = str(datei.relative_to(ordner)).replace("/", "-")
+            gefunden.setdefault(kennung, datei)
+    return gefunden
+
+
+def lesen(datei: Path) -> dict[str, str] | None:
+    cp = configparser.ConfigParser(interpolation=None, strict=False)
+    cp.optionxform = str
+    try:
+        cp.read(datei, encoding="utf-8")
+        return dict(cp["Desktop Entry"])
+    except (configparser.Error, KeyError, UnicodeDecodeError):
+        return None
+
+
+def lokal(eintrag: dict[str, str], schluessel: str) -> str:
+    sprache = (os.environ.get("LANGUAGE") or os.environ.get("LANG") or "de").split(":")[0]
+    kurz = sprache.split("_")[0].split(".")[0]
+    for k in (f"{schluessel}[{sprache.split('.')[0]}]", f"{schluessel}[{kurz}]", schluessel):
+        if eintrag.get(k):
+            return eintrag[k]
+    return ""
+
+
+def sichtbar(e: dict[str, str]) -> bool:
+    if e.get("Type") != "Application":
+        return False
+    if e.get("NoDisplay", "").lower() == "true" or e.get("Hidden", "").lower() == "true":
+        return False
+    nur = e.get("OnlyShowIn")
+    if nur and "KDE" not in nur.split(";"):
+        return False
+    nicht = e.get("NotShowIn")
+    if nicht and "KDE" in nicht.split(";"):
+        return False
+    tryexec = e.get("TryExec")
+    if tryexec and not (shutil.which(tryexec) or Path(tryexec).exists()):
+        return False
+    return bool(e.get("Exec"))
+
+
+def liste() -> list[dict]:
+    programme = []
+    for kennung, datei in desktop_dateien().items():
+        e = lesen(datei)
+        if not e or not sichtbar(e):
+            continue
+        programme.append({
+            "kennung": kennung,
+            "name": lokal(e, "Name"),
+            "beschreibung": lokal(e, "GenericName") or lokal(e, "Comment"),
+            "symbol": e.get("Icon", "application-x-executable"),
+            "suchwoerter": " ".join(filter(None, [lokal(e, "Keywords"), e.get("Keywords", ""),
+                                                  e.get("Name", ""), lokal(e, "GenericName")])).lower(),
+        })
+    return sorted(programme, key=lambda p: p["name"].lower())
+
+
+def exec_zeile(exec_: str) -> list[str]:
+    """Exec-Zeile ohne Feldcodes (%f, %U, …) als Argumentliste."""
+    teile = shlex.split(exec_.replace("%%", "\x00"))
+    ergebnis = []
+    for t in teile:
+        if len(t) == 2 and t.startswith("%"):
+            continue
+        ergebnis.append(t.replace("\x00", "%"))
+    return ergebnis
+
+
+def starten(kennung: str) -> int:
+    datei = desktop_dateien().get(kennung)
+    e = lesen(datei) if datei else None
+    if not e or not e.get("Exec"):
+        print(f"Unbekanntes Programm: {kennung}", file=sys.stderr)
+        return 1
+    befehl = exec_zeile(e["Exec"])
+    if not befehl:
+        return 1
+    subprocess.Popen(befehl, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     cwd=e.get("Path") or str(Path.home()))
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    if not argv:
+        print(__doc__)
+        return 2
+    if argv[0] == "--liste":
+        print(json.dumps(liste(), ensure_ascii=False))
+        return 0
+    return starten(argv[0])
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

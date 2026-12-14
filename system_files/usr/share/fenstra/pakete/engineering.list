@@ -1,0 +1,9 @@
+# Titel: Engineering-Paket
+# Beschreibung: FreeCAD, LibreCAD, KiCad, QElectroTech, VSCodium, Arduino IDE, Wireshark
+cc.arduino.IDE2
+com.vscodium.codium
+org.freecad.FreeCAD
+org.kicad.KiCad
+org.librecad.librecad
+org.qelectrotech.QElectroTech
+org.wireshark.Wireshark

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Inno Setup
+Name[en]=Inno Setup
+Comment=Windows-Installer mit Inno Setup erstellen (.iss-Skripte)
+Comment[en]=Create Windows installers with Inno Setup (.iss scripts)
+Exec=/usr/bin/fenstra-innosetup %f
+Icon=package-x-generic
+Terminal=false
+Categories=Development;
+Keywords=Installer;Setup;Inno;Paket;Installation;exe;iss;

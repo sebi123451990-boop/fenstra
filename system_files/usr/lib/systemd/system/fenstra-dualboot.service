@@ -1,0 +1,13 @@
+[Unit]
+# Nicht im Live-System vom USB-Stick ausführen
+ConditionKernelCommandLine=!rd.live.image
+Description=Fenstra – Windows im Startmenü eintragen, Bootreihenfolge sichern
+After=local-fs.target
+ConditionPathExists=/sys/firmware/efi
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/fenstra/dualboot pruefen
+
+[Install]
+WantedBy=multi-user.target

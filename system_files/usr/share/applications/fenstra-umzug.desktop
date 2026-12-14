@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Daten von Windows übernehmen
+Name[en]=Transfer data from Windows
+Comment=Dokumente, Bilder, Lesezeichen und E-Mails von Windows nach Fenstra kopieren
+Exec=/usr/bin/fenstra-umzug
+Icon=document-import
+Terminal=false
+Categories=System;Utility;
+Keywords=Umzug;Migration;Windows;Übertragen;Easy Transfer;

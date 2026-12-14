@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Bilder
+Name[en]=Pictures
+Exec=/usr/bin/fenstra-ort bilder
+Icon=folder-pictures
+Terminal=false
+Categories=System;X-Fenstra-Orte;
+Keywords=Ordner;Eigene Dateien;

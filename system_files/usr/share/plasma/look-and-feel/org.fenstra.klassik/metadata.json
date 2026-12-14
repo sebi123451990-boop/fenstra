@@ -1,0 +1,18 @@
+{
+    "KPackageStructure": "Plasma/LookAndFeel",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Fenstra"
+            }
+        ],
+        "Category": "",
+        "Description": "Bedienung und Anordnung wie gewohnt von Windows 7",
+        "Description[en]": "Layout and behaviour familiar from Windows 7",
+        "Id": "org.fenstra.klassik",
+        "License": "GPL-2.0-or-later",
+        "Name": "Fenstra Klassik",
+        "Version": "1.0"
+    },
+    "X-Plasma-APIVersion": "2"
+}

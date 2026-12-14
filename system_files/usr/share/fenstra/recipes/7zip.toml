@@ -1,0 +1,6 @@
+id = "7zip"
+name = "7-Zip"
+match = ["7z*.exe", "7z*.msi"]
+runtime = "native"
+status = "gut"
+notes = "Unter Fenstra ist das Archivprogramm Ark bereits installiert und öffnet .7z, .zip und .rar direkt per Doppelklick. Die Windows-Version wird nicht benötigt."

@@ -1,0 +1,64 @@
+#!/usr/bin/bash
+# shellcheck disable=SC1111  # deutsche Anführungszeichen „…“ sind gewollt
+# Fenstra – „Computer einer Domäne hinzufügen“ (wie Systemeigenschaften → Computername → Ändern)
+set -uo pipefail
+
+HELFER=/usr/libexec/fenstra/domaene
+TITEL="Domäne beitreten"
+
+fehler() { kdialog --title "$TITEL" --error "$1"; exit 1; }
+
+command -v realm >/dev/null || fehler "Die Domänen-Werkzeuge (realmd) fehlen in diesem System."
+
+status=$("$HELFER" status 2>/dev/null || echo '{"verbunden": false, "domaenen": []}')
+domaene_jetzt=$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(" ".join(d["domaenen"]))' "$status")
+
+if [[ -n "$domaene_jetzt" ]]; then
+    kdialog --title "$TITEL" --warningyesno \
+        "Dieser Computer ist Mitglied der Domäne „$domaene_jetzt“.\n\nMöchten Sie die Domäne verlassen? Domänenbenutzer können sich danach nicht mehr anmelden; ihre Dateien bleiben erhalten." \
+        --yes-label "Domäne verlassen" --no-label "Abbrechen" || exit 0
+    if ausgabe=$(pkexec "$HELFER" verlassen 2>&1); then
+        kdialog --title "$TITEL" --msgbox "$ausgabe\n\nBitte starten Sie den Computer neu."
+    else
+        fehler "$ausgabe"
+    fi
+    exit 0
+fi
+
+kdialog --title "$TITEL" --yesno \
+"Mit einer Domäne (Active Directory) melden Sie sich an diesem Computer mit Ihrem Firmenkonto an – wie an einem Firmen-PC mit Windows.\n\nSie brauchen:\n • Verbindung zum Firmennetz (oder VPN)\n • den Domänennamen, z. B. firma.local\n • ein Konto, das Computer zur Domäne hinzufügen darf (fragen Sie Ihre IT)\n\nFortfahren?" \
+    --yes-label "Weiter" --no-label "Abbrechen" || exit 0
+
+domaene=$(kdialog --title "$TITEL" --inputbox "Name der Domäne (z. B. firma.local):") || exit 0
+domaene=${domaene// /}
+[[ -n "$domaene" ]] || exit 0
+
+rechner=$(hostnamectl --static 2>/dev/null || hostname)
+argumente=()
+if (( ${#rechner} > 15 )) || [[ "$rechner" == *localhost* || "$rechner" == fedora* || "$rechner" == bazzite* ]]; then
+    neu=$(kdialog --title "$TITEL" --inputbox "Computername für die Domäne (höchstens 15 Zeichen, z. B. PC-MUELLER):" "${rechner:0:15}") || exit 0
+    argumente+=(--rechnername "$neu")
+fi
+
+benutzer=$(kdialog --title "$TITEL" --inputbox "Benutzername eines Kontos, das Computer hinzufügen darf (ohne Domäne, z. B. administrator):") || exit 0
+benutzer=${benutzer##*\\}
+benutzer=${benutzer%%@*}
+kennwort=$(kdialog --title "$TITEL" --password "Kennwort für $benutzer:") || exit 0
+
+if kdialog --title "$TITEL" --yesno "Sollen die Domänen-Administratoren (Gruppe „Domain Admins“) diesen Computer verwalten dürfen?" \
+        --yes-label "Ja" --no-label "Nein"; then
+    argumente+=(--admins-duerfen-verwalten)
+fi
+
+fortschritt=$(kdialog --title "$TITEL" --progressbar "Verbinde mit der Domäne $domaene …" 0)
+ausgabe=$(printf '%s\n' "$kennwort" | pkexec "$HELFER" beitreten "$domaene" "$benutzer" "${argumente[@]}" 2>&1)
+ergebnis=$?
+unset kennwort
+read -ra fortschritt_ref <<<"$fortschritt"
+for q in qdbus6 qdbus; do command -v "$q" >/dev/null && { "$q" "${fortschritt_ref[@]}" close >/dev/null 2>&1; break; }; done
+
+if (( ergebnis == 0 )); then
+    kdialog --title "$TITEL" --msgbox "$ausgabe\n\nStarten Sie den Computer neu. Danach können sich Domänenbenutzer am Anmeldebildschirm mit „Anderer Benutzer“ anmelden – mit ihrem Firmen-Benutzernamen und -Kennwort."
+else
+    fehler "$ausgabe"
+fi

@@ -1,0 +1,9 @@
+Windows Registry Editor Version 5.00
+
+; Erlaubt Fenstra, einzelne Windows-Programme als eigene Fenster (RemoteApp) zu öffnen.
+[HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Terminal Server\TSAppAllowList]
+"fDisabledAllowList"=dword:00000001
+
+; Eine Windows-Sitzung pro Benutzer: mehrere geöffnete Programme teilen sich dieselbe Sitzung
+[HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services]
+"fSingleSessionPerUser"=dword:00000001

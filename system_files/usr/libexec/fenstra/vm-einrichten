@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Legt die Fenstra-Windows-VM an und startet die unbeaufsichtigte Installation (als root).
+#
+#   vm-einrichten ISO RAM_MB KERNE DISK_GB
+#   Windows-Benutzername und -Kennwort kommen zeilenweise über die Standardeingabe.
+#
+# Ablauf: Benutzer → Gruppe libvirt · Virtualisierung starten · ISO nach /var/lib/libvirt/images ·
+#         Antwortdatei als kleines CD-Abbild · virt-install (UEFI, TPM 2.0, Secure Boot)
+# shellcheck disable=SC1111
+set -euo pipefail
+
+VM_NAME="${FENSTRA_VM_NAME:-windows}"
+BILDER="${FENSTRA_VM_IMAGES:-/var/lib/libvirt/images}"
+ARBEIT="${FENSTRA_VM_WORK:-/var/lib/fenstra/vm}"
+LIBEXEC="${FENSTRA_LIBEXEC:-/usr/libexec/fenstra}"
+LIBVIRT="qemu:///system"
+
+fail() { echo "Fehler: $*" >&2; exit 1; }
+[[ $EUID -eq 0 || -n "${FENSTRA_TEST:-}" ]] || fail "bitte als Administrator ausführen"
+
+iso=${1:-}; ram=${2:-}; kerne=${3:-}; disk=${4:-}
+[[ -f "$iso" && "${iso,,}" == *.iso ]] || fail "Windows-ISO nicht gefunden: $iso"
+[[ "$ram" =~ ^[0-9]+$ && $ram -ge 4096 && $ram -le 262144 ]] || fail "Arbeitsspeicher ungültig (mind. 4096 MB)"
+[[ "$kerne" =~ ^[0-9]+$ && $kerne -ge 2 && $kerne -le 128 ]] || fail "Anzahl Kerne ungültig (mind. 2)"
+[[ "$disk" =~ ^[0-9]+$ && $disk -ge 64 && $disk -le 4096 ]] || fail "Festplattengröße ungültig (mind. 64 GB)"
+
+IFS= read -r benutzer || true
+IFS= read -r kennwort || true
+[[ "$benutzer" =~ ^[A-Za-z0-9._-]{1,20}$ ]] || fail "Windows-Benutzername ungültig (Buchstaben, Ziffern, . _ -, max. 20)"
+[[ ${#kennwort} -ge 4 ]] || fail "Kennwort zu kurz"
+
+if virsh -c "$LIBVIRT" dominfo "$VM_NAME" >/dev/null 2>&1; then
+    fail "Es gibt bereits eine VM „$VM_NAME“"
+fi
+
+# 1. Aufrufer in die Gruppe libvirt (zum späteren Starten ohne Kennwort)
+aufrufer=${PKEXEC_UID:-${SUDO_UID:-}}
+if [[ -n "$aufrufer" && -z "${FENSTRA_TEST:-}" ]]; then
+    name=$(id -nu "$aufrufer")
+    if ! id -nG "$name" | tr ' ' '\n' | grep -qx libvirt; then
+        # Auf atomaren Systemen steht die Gruppe evtl. nur in /usr/lib/group – erst nach /etc übernehmen
+        grep -q '^libvirt:' /etc/group || grep '^libvirt:' /usr/lib/group >> /etc/group
+        usermod -aG libvirt "$name"
+    fi
+fi
+
+# 2. Virtualisierung und Standard-Netzwerk
+if [[ -z "${FENSTRA_TEST:-}" ]]; then
+    systemctl enable --now virtqemud.socket virtnetworkd.socket virtstoraged.socket >/dev/null 2>&1 || true
+    virsh -c "$LIBVIRT" net-start default >/dev/null 2>&1 || true
+    virsh -c "$LIBVIRT" net-autostart default >/dev/null 2>&1 || true
+fi
+
+# 3. ISO an einen Ort kopieren, den die VM lesen darf
+mkdir -p "$BILDER" "$ARBEIT/antwort"
+ziel_iso="$BILDER/windows-installation.iso"
+echo "Kopiere die Windows-ISO (das kann einige Minuten dauern) …"
+cp -f "$iso" "$ziel_iso"
+
+# 4. Antwortdatei als kleines CD-Abbild (Windows sucht autounattend.xml auf allen Laufwerken)
+printf '%s\n%s\n' "$benutzer" "$kennwort" | python3 "$LIBEXEC/vm_antwortdatei.py" "$ARBEIT/antwort/autounattend.xml"
+xorriso -as mkisofs -quiet -J -r -V FENSTRA_ANTWORT -o "$BILDER/windows-antwort.iso" "$ARBEIT/antwort"
+rm -f "$ARBEIT/antwort/autounattend.xml"     # Kennwort nicht herumliegen lassen
+
+# 5. VM anlegen und Installation starten
+virt-install --connect "$LIBVIRT" \
+    --name "$VM_NAME" \
+    --os-variant win11 \
+    --memory "$ram" --vcpus "$kerne" --cpu host-passthrough \
+    --boot uefi \
+    --tpm backend.type=emulator,backend.version=2.0,model=tpm-crb \
+    --disk "size=$disk,bus=sata,format=qcow2" \
+    --cdrom "$ziel_iso" \
+    --disk "path=$BILDER/windows-antwort.iso,device=cdrom,bus=sata" \
+    --network network=default,model=e1000e \
+    --graphics spice --video qxl --sound ich9 \
+    --noautoconsole --wait 0
+echo "Windows-Installation gestartet."

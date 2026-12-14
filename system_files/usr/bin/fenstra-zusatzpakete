@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# fenstra-zusatzpakete – Auswahlfenster für Gaming-, Engineering-, Entwickler- und Kreativ-Paket
+# (wie „Windows-Features aktivieren oder deaktivieren“).
+#   fenstra-zusatzpakete              Auswahl ändern (Startmenü)
+#   fenstra-zusatzpakete --erststart  Willkommensfenster beim ersten Anmelden
+# shellcheck disable=SC1111
+set -euo pipefail
+
+DIR=/usr/share/fenstra/pakete
+AUSWAHL=/var/lib/fenstra/auswahl
+HELFER=/usr/libexec/fenstra/pakete
+TITEL="Fenstra – Zusatzpakete"
+
+erststart=0
+[[ "${1:-}" == "--erststart" ]] && erststart=1
+
+feld() { sed -n "s/^# $2: //p" "$DIR/$1.list"; }
+status_von() { grep -qx "$1" "$AUSWAHL" 2>/dev/null && echo on || echo off; }
+melden() { notify-send -a "Fenstra" -i system-software-install "$1" "$2" 2>/dev/null || true; }
+
+if ! id -nG | tr ' ' '\n' | grep -qx wheel; then
+    if [[ $erststart -eq 0 ]]; then
+        kdialog --title "$TITEL" --sorry "Zusatzpakete kann nur ein Administrator ändern." || true
+    fi
+    exit 0
+fi
+
+text="Welche Zusatzpakete sollen installiert werden?
+
+Die Grundausstattung (Browser, E-Mail, Office, FTP, Medien, PDF) ist immer dabei.
+Jedes Zusatzpaket braucht zusätzlichen Platz – wählen Sie nur, was Sie nutzen.
+Die Auswahl lässt sich jederzeit im Startmenü unter
+„Zusatzpakete hinzufügen oder entfernen“ ändern."
+if [[ $erststart -eq 1 ]]; then
+    text="Willkommen bei Fenstra!
+
+$text"
+fi
+
+if ! auswahl=$(kdialog --title "$TITEL" --separate-output --checklist "$text" \
+        gaming "$(feld gaming Titel): $(feld gaming Beschreibung)" "$(status_von gaming)" \
+        engineering "$(feld engineering Titel): $(feld engineering Beschreibung)" "$(status_von engineering)" \
+        entwickler "$(feld entwickler Titel): $(feld entwickler Beschreibung)" "$(status_von entwickler)" \
+        kreativ "$(feld kreativ Titel): $(feld kreativ Beschreibung)" "$(status_von kreativ)"); then
+    # Abbrechen: beim ersten Start fragen wir beim nächsten Anmelden erneut
+    exit 0
+fi
+
+gruppen=()
+while read -r g; do
+    if [[ -n "$g" ]]; then gruppen+=("$g"); fi
+done <<< "$auswahl"
+
+if [[ ${#gruppen[@]} -eq 0 ]]; then
+    hinweis="Es werden keine Zusatzpakete installiert."
+else
+    hinweis="Die Pakete werden im Hintergrund installiert – du kannst normal weiterarbeiten."
+fi
+melden "Zusatzpakete" "$hinweis"
+
+set +e
+pkexec "$HELFER" auswahl "${gruppen[@]}"
+code=$?
+set -e
+
+case $code in
+    0)       melden "Zusatzpakete fertig" "Alle gewählten Programme sind jetzt im Startmenü." ;;
+    126|127) melden "Zusatzpakete abgebrochen" "Ohne Administrator-Kennwort wurde nichts geändert." ;;
+    *)       melden "Zusatzpakete unvollständig" "Nicht alles konnte installiert werden (Internetverbindung?). Beim nächsten Neustart wird es erneut versucht." ;;
+esac

@@ -1,0 +1,6 @@
+[Unit]
+Description=Fenstra – „Dieser PC“ aktualisieren
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/fenstra-dieser-pc --aktualisieren

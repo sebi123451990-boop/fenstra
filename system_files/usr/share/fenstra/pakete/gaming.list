@@ -1,0 +1,8 @@
+# Titel: Gaming-Paket
+# Beschreibung: Steam, Heroic (Epic/GOG/Amazon), Lutris, Bottles, ProtonUp-Qt
+# Systemprogramme: steam.desktop
+# (Steam ist fest im System und wird ohne dieses Paket nur ausgeblendet.)
+com.heroicgameslauncher.hgl
+net.lutris.Lutris
+com.usebottles.bottles
+net.davidotek.pupgui2

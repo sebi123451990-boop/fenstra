@@ -1,0 +1,6 @@
+id = "microsoft-365"
+name = "Microsoft 365 / Office"
+match = ["officesetup*.exe", "setupprodoffice*.exe", "o365*.exe"]
+runtime = "vm"
+status = "vm"
+notes = "Der Microsoft-365-Installer läuft unter Wine nicht zuverlässig. Vorinstalliert ist Apache OpenOffice, das Word-, Excel- und PowerPoint-Dateien öffnet (gespeichert wird im älteren .doc/.xls/.ppt-Format oder als ODF). Alternativ: Office im Browser (office.com) oder in der Windows-VM."

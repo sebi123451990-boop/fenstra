@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Standardprogramme
+Name[en]=Default Programs
+Comment=Festlegen, welches Programm Webseiten, E-Mails und Dateien öffnet
+Exec=systemsettings kcm_componentchooser
+Icon=preferences-desktop-default-applications
+Terminal=false
+Categories=Settings;
+Keywords=Standard;Browser;E-Mail;Öffnen mit;

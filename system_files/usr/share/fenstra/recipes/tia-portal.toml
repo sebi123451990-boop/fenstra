@@ -1,0 +1,6 @@
+id = "tia-portal"
+name = "Siemens TIA Portal / STEP 7"
+match = ["*tia*portal*.exe", "tia_portal*", "step_7*.exe", "step7*.exe", "simatic*.exe", "wincc*.exe", "startdrive*.exe", "plcsim*.exe"]
+runtime = "vm"
+status = "vm"
+notes = "TIA Portal braucht Windows-Dienste, den Automation License Manager und Kommunikationstreiber zur Steuerung. Das lässt sich unter Wine nicht abbilden. In der Windows-VM läuft es vollständig; die Fenster erscheinen trotzdem direkt auf dem Linux-Desktop. Für die Online-Verbindung zur SPS die Netzwerkkarte an die VM durchreichen (Anleitung: fenstra-vm hilfe)."

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Erste Schritte
+Name[en]=Getting started
+Comment=Kurze Einführung für Umsteiger von Windows
+Exec=/usr/bin/fenstra-erste-schritte
+Icon=help-about
+Terminal=false
+Categories=System;
+Keywords=Hilfe;Tour;Einführung;Willkommen;

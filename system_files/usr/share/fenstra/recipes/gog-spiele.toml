@@ -1,0 +1,8 @@
+id = "gog-spiel"
+name = "GOG-Spiel"
+# GOG-Offline-Installer heißen setup_<spiel>_<version>.exe
+match = ["setup_*_*.exe"]
+runtime = "proton"
+status = "gut"
+prefix_per_file = true
+notes = "Bequemer geht es mit dem vorinstallierten Heroic Games Launcher (GOG- und Epic-Konto anmelden)."
