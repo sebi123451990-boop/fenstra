@@ -16,7 +16,8 @@ dnf5 install -y \
     python3 \
     kdialog \
     libnotify \
-    efibootmgr
+    efibootmgr \
+    cpio
 
 # Windows-Gewohnheiten: Schriften, Drucker/Scanner, Netzlaufwerke, Jugendschutz, Fenster (Qt)
 dnf5 install -y --skip-unavailable \
@@ -78,15 +79,32 @@ curl -fL --retry 3 -o "$ooo_tmp/$OOO_TAR" "$OOO_URL"
 tar -xzf "$ooo_tmp/$OOO_TAR" -C "$ooo_tmp"
 ooo_rpms=$(find "$ooo_tmp" -maxdepth 2 -type d -name RPMS | head -n1)
 [ -n "$ooo_rpms" ] || { echo "OpenOffice-Archiv hat unerwarteten Aufbau" >&2; exit 1; }
-# /opt ist auf atomaren Systemen ein Link nach /var/opt – beim Bau echtes Verzeichnis nutzen
-mkdir -p /var/opt
-dnf5 install -y "$ooo_rpms"/*.rpm
-# Startmenü-Einträge: Das Paket verlangt „redhat-release“, das es unter Fedora nicht gibt
-# (Fedora heißt „fedora-release“). Inhalt ist nur Menü/Symbole/Dateitypen – daher ohne Abhängigkeitsprüfung.
-rpm -i --nodeps "$ooo_rpms"/desktop-integration/*redhat-menus*.rpm
-ooo_dir=$(find /var/opt /opt -maxdepth 1 -type d -name 'openoffice4*' 2>/dev/null | head -n1)
+# Die Apache-RPMs tragen nur alte Prüfsummen (MD5/SHA1), die das aktuelle Fedora-rpm ablehnt
+# („does not verify: no digest“), und das Menüpaket verlangt „redhat-release“. Darum werden die
+# Pakete nur entpackt – OpenOffice ist ohnehin in sich geschlossen (eigene Bibliotheken unter /opt).
+ooo_root="$ooo_tmp/root"
+mkdir -p "$ooo_root"
+for rpmdatei in "$ooo_rpms"/*.rpm "$ooo_rpms"/desktop-integration/*redhat-menus*.rpm; do
+    (cd "$ooo_root" && rpm2cpio "$rpmdatei" | cpio -idm --quiet)
+done
+ooo_dir=$(find "$ooo_root/opt" -maxdepth 1 -type d -name 'openoffice4*' | head -n1)
 [ -n "$ooo_dir" ] || { echo "OpenOffice-Installationsverzeichnis nicht gefunden" >&2; exit 1; }
-mv "$ooo_dir" /usr/lib/openoffice4   # dauerhaft im Systemteil; Link per tmpfiles.d
+mv "$ooo_dir" /usr/lib/openoffice4   # dauerhaft im Systemteil; /opt-Link per tmpfiles.d
+rm -rf "$ooo_root/opt"
+# Menüeinträge, Symbole, Dateitypen, Startbefehl: Verweise von /opt/openoffice4 auf /usr/lib umbiegen
+while IFS= read -r -d '' link; do
+    ziel=$(readlink "$link")
+    case "$ziel" in
+        /opt/openoffice4*) ln -sfn "/usr/lib/openoffice4${ziel#/opt/openoffice4}" "$link" ;;
+    esac
+done < <(find "$ooo_root" -type l -print0)
+cp -a "$ooo_root/usr/." /usr/
+# Menüeinträge als echte Dateien (nicht als Verweis), damit Umbenennen und Standardprogramme greifen
+for d in /usr/share/applications/openoffice4*.desktop; do
+    [ -L "$d" ] && cp --remove-destination "$(readlink -f "$d")" "$d"
+done
+ls /usr/share/applications/openoffice4*.desktop >/dev/null 2>&1 \
+    || { echo "OpenOffice-Menüeinträge fehlen" >&2; exit 1; }
 rm -rf "$ooo_tmp"
 
 echo "==> Standardprogramme festlegen (Firefox, Thunderbird, OpenOffice, FileZilla)"
@@ -161,5 +179,6 @@ systemctl enable virtqemud.socket || systemctl enable libvirtd.socket || true
 
 echo "==> MIME-Datenbank und Desktop-Einträge aktualisieren"
 update-desktop-database /usr/share/applications || true
+update-mime-database /usr/share/mime >/dev/null 2>&1 || true
 
 echo "==> Fertig"
