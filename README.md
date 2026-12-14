@@ -332,13 +332,18 @@ USB-Stick, man kann es ausprobieren, und das Installationsprogramm ist **immer i
 (7 Tage). Auf den Stick schreiben z. B. mit Fedora Media Writer oder Rufus.
 
 Beim Start der Live-Sitzung öffnet sich „Fenstra installieren“ und
-1. erinnert an die Datensicherung,
+1. erinnert an die Datensicherung und prüft die Internetverbindung (Fenstra wird bei der
+   Installation aus dem Internet geladen – das ISO bleibt so klein),
 2. erkennt BitLocker und erklärt, wie man in Windows vorher Platz schafft,
-3. erkennt Windows und zeigt, welche Option es erhält („Festplatte teilen“, bei Bedarf
-   „Speicherplatz freigeben“ zum Verkleinern) und welche es löschen würde,
-4. startet dann das Installationsprogramm (Anaconda mit neuer Oberfläche).
+3. erkennt Windows und zeigt, welche Auswahl es erhält („Speicherplatz freigeben“ →
+   Windows-Partition „Verkleinern“) und welche es löschen würde,
+4. erklärt bei eingeschaltetem Secure Boot das einmalige Bestätigen des Schlüssels
+   (blauer „MOK management“-Bildschirm, Kennwort `universalblue`, wie bei Bazzite),
+5. startet dann das Installationsprogramm (Anaconda).
 
-Anpassungen des Live-Systems: `iso/configure-iso.sh`.
+Das ISO entsteht nach dem „Container-native ISO contract“ des neuen Titanoboa: Die Live-Schicht
+`iso/Containerfile.live` (Skript `iso/live-build.sh`, Startmenü `iso/iso.yaml`) baut auf dem fertigen
+Image auf und ergänzt Live-Start, Live-Sitzung, Anaconda samt Profil und die EFI-Startdateien.
 
 > Das `anaconda-iso` von bootc-image-builder wird absichtlich **nicht** verwendet: Es installiert
 > unbeaufsichtigt auf die erste Festplatte und würde Windows löschen. `just iso` ist deshalb gesperrt.
@@ -455,7 +460,7 @@ tools/make-sounds.py          erzeugt das Klang-Theme
 tools/make-branding.py        erzeugt den Startbildschirm
   usr/bin/fenstra-systemsteuerung, -programme, -update, -erste-schritte   Qt-Fenster
   usr/bin/fenstra-dieser-pc, -netzlaufwerk, -umzug, -kontext, -treiber     Windows-Gewohnheiten
-iso/configure-iso.sh          Anpassungen des Live-/Installations-ISOs
+iso/Containerfile.live, live-build.sh, iso.yaml   Live-Schicht für das Installations-ISO (Titanoboa)
 build_files/signatur.py       Signaturprüfung für Updates einrichten (cosign.pub)
   usr/bin/fenstra-vm-einrichten, usr/libexec/fenstra/vm-einrichten   Windows-VM per Klick
   usr/bin/fenstra-sicherheit, -hilfe, -onedrive, -vorgaenger, -domaene, -darstellung

@@ -1,0 +1,10 @@
+label: "Fenstra-Live"
+grub2:
+  timeout: 10
+  entries:
+    - name: "Fenstra ausprobieren und installieren"
+      linux: "/images/pxeboot/vmlinuz quiet rhgb root=live:CDLABEL=Fenstra-Live enforcing=0 rd.live.image"
+      initrd: "/images/pxeboot/initrd.img"
+    - name: "Fenstra – Grafik-Kompatibilitätsmodus (bei schwarzem Bildschirm)"
+      linux: "/images/pxeboot/vmlinuz quiet rhgb root=live:CDLABEL=Fenstra-Live enforcing=0 rd.live.image nomodeset"
+      initrd: "/images/pxeboot/initrd.img"

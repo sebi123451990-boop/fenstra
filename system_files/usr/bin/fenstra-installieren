@@ -26,6 +26,17 @@ sollten Dokumente, Fotos und andere wichtige Dateien vorher auf einem
 externen Laufwerk oder in der Cloud gesichert sein." \
     --continue-label "Daten sind gesichert" || exit 0
 
+# Internet: Fenstra wird während der Installation heruntergeladen
+while [[ "$(nmcli -t networking connectivity 2>/dev/null)" != "full" ]]; do
+    kdialog --title "$TITEL" --warningyesno \
+"Keine Internetverbindung.
+
+Fenstra wird während der Installation aus dem Internet geladen (einige GB).
+Bitte verbinden Sie sich zuerst – WLAN finden Sie unten rechts in der Taskleiste
+beim Netzwerk-Symbol – oder stecken Sie ein Netzwerkkabel ein." \
+        --yes-label "Erneut prüfen" --no-label "Abbrechen" || exit 0
+done
+
 # 2. BitLocker
 if [[ $bitlocker -eq 1 ]]; then
     kdialog --title "$TITEL" --warningcontinuecancel \
@@ -53,14 +64,14 @@ if [[ $windows -eq 1 ]]; then
 
 So bleibt Windows erhalten:
 
-  • Im Schritt „Installationsmethode“ die Option zum Teilen der Festplatte
-    mit dem anderen Betriebssystem wählen
-    (englisch: „Share disk with other operating system“).
-  • Ist zu wenig freier Platz vorhanden, „Speicherplatz freigeben“
-    („Reclaim space“) anhaken und die Windows-Partition verkleinern
-    (Fenstra braucht mindestens 64 GB, besser 128 GB).
-  • NICHT die gesamte Festplatte verwenden („Use entire disk“) –
-    das löscht Windows!
+  • Unter „Installationsziel“ die Festplatte anklicken und
+    „Speicherkonfiguration: Automatisch“ lassen.
+  • „Ich möchte zusätzlichen Speicherplatz verfügbar machen“ anhaken
+    und auf „Fertig“ klicken.
+  • Im Fenster „Speicherplatz freigeben“ die Windows-Partition
+    (die größte NTFS-Partition) auswählen, „Verkleinern“ klicken und
+    mindestens 64 GB, besser 128 GB für Fenstra freigeben.
+  • NIEMALS „Alle löschen“ wählen – das löscht Windows!
 
 Windows muss vollständig heruntergefahren sein. War der „Schnellstart“
 aktiv, bitte zuerst Windows starten und über
@@ -70,7 +81,22 @@ Nach der Installation erscheint beim Einschalten ein Auswahlmenü:
 „Fenstra“ oder „Windows“."
 fi
 
-# 4. Installationsprogramm starten
+# 4. Secure Boot: Schlüssel muss nach der Installation einmal bestätigt werden
+if mokutil --sb-state 2>/dev/null | grep -qi enabled; then
+    kdialog --title "$TITEL" --msgbox \
+"Auf diesem Computer ist „Secure Boot“ eingeschaltet.
+
+Beim ersten Neustart nach der Installation erscheint deshalb einmalig ein
+blauer Bildschirm („MOK management“). Dort mit den Pfeiltasten:
+
+  1. „Enroll MOK“ wählen → „Continue“ → „Yes“
+  2. Als Kennwort  universalblue  eingeben
+  3. „Reboot“ wählen
+
+Danach startet Fenstra ganz normal. Ohne diesen Schritt startet Fenstra nicht."
+fi
+
+# 5. Installationsprogramm starten
 cmd=""
 if [[ -s "$INSTALLER_EXEC" ]]; then
     cmd=$(head -n1 "$INSTALLER_EXEC")
